@@ -3,17 +3,25 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
+import cookieParser from 'cookie-parser';
 import { healthRouter } from './routes/health.js';
 import { testRouter } from './routes/test.js';
+import { authRouter } from './routes/auth.js';
 import { notFound, errorHandler } from './middleware/errors.js';
-import { pingDatabase } from './lib/db.js';
+import { getPool, pingDatabase } from './lib/db.js';
+import { createUserRepo } from './repositories/users.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Built React app (created by `npm run build` at the repo root).
 const DEFAULT_FRONTEND_DIST = path.resolve(__dirname, '../../frontend/dist');
 
-export function createApp({ checkDb = pingDatabase, frontendDist = DEFAULT_FRONTEND_DIST } = {}) {
+export function createApp({
+  checkDb = pingDatabase,
+  users = createUserRepo(getPool),
+  frontendDist = DEFAULT_FRONTEND_DIST,
+} = {}) {
   const app = express();
+  app.set('trust proxy', 1); // Render terminates HTTPS at its proxy; trust X-Forwarded-* from it
 
   // In production the frontend is served from this same origin, so CORS is not
   // needed. It is only enabled when CORS_ORIGIN is set (e.g. a separate dev server).
@@ -21,10 +29,12 @@ export function createApp({ checkDb = pingDatabase, frontendDist = DEFAULT_FRONT
     app.use(cors({ origin: process.env.CORS_ORIGIN, credentials: true }));
   }
   app.use(express.json({ limit: '1mb' }));
+  app.use(cookieParser());
 
   // API and health routes come first so they are never shadowed by the SPA.
   app.use(healthRouter({ checkDb }));
   app.use('/api', testRouter);
+  app.use('/api/auth', authRouter({ users }));
   app.use('/api', notFound); // unknown /api/* paths get a JSON 404, not index.html
 
   // Serve the React build, and send index.html for any other GET so that

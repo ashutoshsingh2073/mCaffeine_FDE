@@ -7,12 +7,18 @@ services:
     plan: free
     region: singapore          # same region as the Supabase project (ap-southeast-1)
     buildCommand: npm run build
-    startCommand: npm start
+    startCommand: npm start    # runs pending DB migrations, then the server
     healthCheckPath: /health
     autoDeploy: true
     envVars:
       - key: NODE_VERSION
         value: "22"
+      - key: NODE_ENV
+        value: production      # makes the session cookie Secure
+      - key: BCRYPT_ROUNDS
+        value: "12"
+      - key: JWT_SECRET
+        sync: false            # secret: entered in the Render dashboard
       - key: DATABASE_URL
         sync: false            # secret: entered in the Render dashboard
       - key: SUPABASE_URL
