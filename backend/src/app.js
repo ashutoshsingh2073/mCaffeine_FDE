@@ -7,7 +7,7 @@ import cookieParser from 'cookie-parser';
 import { healthRouter } from './routes/health.js';
 import { testRouter } from './routes/test.js';
 import { authRouter } from './routes/auth.js';
-import { poRouter } from './routes/pos.js';
+import { poRouter, approvalsRouter } from './routes/pos.js';
 import { notFound, errorHandler } from './middleware/errors.js';
 import { getPool, pingDatabase } from './lib/db.js';
 import { createUserRepo } from './repositories/users.js';
@@ -48,6 +48,7 @@ export function createApp({
   app.use('/api', testRouter);
   app.use('/api/auth', authRouter({ users, rateLimit }));
   app.use('/api/pos', poRouter({ users, pos, storage }));
+  app.use('/api/approvals', approvalsRouter({ users, pos }));
   app.use('/api', notFound); // unknown /api/* paths get a JSON 404, not index.html
 
   // Serve the React build, and send index.html for any other GET so that

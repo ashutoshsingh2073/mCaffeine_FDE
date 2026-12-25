@@ -13,7 +13,7 @@
     "migrate": "node scripts/migrate.js",
     "seed:users": "node scripts/seed-users.js",
     "test:attack": "node test/e2e/login-attack.js",
-    "test:e2e": "node test/e2e/po-drafts.js"
+    "test:e2e": "node test/e2e/po-drafts.js && node test/e2e/workflow.js"
   },
   "keywords": [],
   "author": "",

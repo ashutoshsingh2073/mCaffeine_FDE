@@ -13,6 +13,38 @@ const isDuplicatePoNumber = (err) => err?.code === '23505' && err?.constraint ==
 // '2.500' -> '2.5', '500.000' -> '500'
 const cleanQuantity = (q) => (q === null ? null : q.includes('.') ? q.replace(/\.?0+$/, '') : q);
 
+async function readLines(q, poId) {
+  const { rows } = await q.query(
+    `SELECT line_no, sku, description, quantity::text AS quantity, unit_price_paise, line_total_paise
+       FROM po_line_items WHERE po_id = $1 ORDER BY line_no`,
+    [poId],
+  );
+  return rows.map((l) => ({ ...l, quantity: cleanQuantity(l.quantity) }));
+}
+
+async function readHistory(q, poId) {
+  const { rows } = await q.query(
+    `SELECT h.id, h.action, h.from_status, h.to_status, h.remark, h.created_at,
+            u.id AS actor_id, u.username AS actor_username, u.full_name AS actor_full_name
+       FROM po_history h JOIN users u ON u.id = h.actor_id
+      WHERE h.po_id = $1 ORDER BY h.id`,
+    [poId],
+  );
+  return rows;
+}
+
+// INSERT only: there is no code anywhere that updates or deletes history,
+// and the database refuses it too (migration 004).
+async function insertHistory(q, { poId, action, from, to, actorId, remark }) {
+  const { rows } = await q.query(
+    `INSERT INTO po_history (po_id, action, from_status, to_status, actor_id, remark)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     RETURNING id, action, from_status, to_status, remark, created_at`,
+    [poId, action, from, to, actorId, remark ?? null],
+  );
+  return rows[0];
+}
+
 export function createPoRepo(getPool) {
   const db = () => {
     const pool = getPool();
@@ -121,18 +153,14 @@ export function createPoRepo(getPool) {
         [id],
       );
       if (!rows[0]) return null;
-      const lines = await db().query(
-        `SELECT line_no, sku, description, quantity::text AS quantity, unit_price_paise, line_total_paise
-           FROM po_line_items WHERE po_id = $1 ORDER BY line_no`,
-        [id],
-      );
-      return { ...rows[0], line_items: lines.rows.map((l) => ({ ...l, quantity: cleanQuantity(l.quantity) })) };
+      const [lines, history] = await Promise.all([readLines(db(), id), readHistory(db(), id)]);
+      return { ...rows[0], line_items: lines, history };
     },
 
     async listByCreator(userId) {
       const { rows } = await db().query(
         `SELECT p.id, p.po_number, p.po_date, p.vendor_name, p.total_paise, p.status,
-                p.created_at, p.updated_at,
+                p.created_at, p.updated_at, p.submitted_at,
                 (SELECT count(*) FROM po_line_items l WHERE l.po_id = p.id) AS line_count
            FROM purchase_orders p
           WHERE p.created_by = $1
@@ -140,6 +168,72 @@ export function createPoRepo(getPool) {
         [userId],
       );
       return rows;
+    },
+
+    // Approvers' queue: SUBMITTED POs from every creator except the approver
+    // (they can't decide their own), oldest submission first.
+    async listAwaitingDecision(approverId) {
+      const { rows } = await db().query(
+        `SELECT p.id, p.po_number, p.po_date, p.vendor_name, p.total_paise, p.status, p.submitted_at,
+                u.username AS creator_username, u.full_name AS creator_full_name,
+                (SELECT count(*) FROM po_line_items l WHERE l.po_id = p.id) AS line_count
+           FROM purchase_orders p JOIN users u ON u.id = p.created_by
+          WHERE p.status = 'SUBMITTED' AND p.created_by <> $1
+          ORDER BY p.submitted_at ASC, p.id`,
+        [approverId],
+      );
+      return rows;
+    },
+
+    // DRAFT/REJECTED -> SUBMITTED.
+    // The row is locked (FOR UPDATE) so nothing can change between reading
+    // the stored values, checking them and changing the status. `guard(po)`
+    // gets the PO exactly as stored (never what the browser sent) and returns
+    // null to allow, or a denial { status, error, issues? }.
+    // The status change and the history entry commit together or not at all.
+    async submit(id, { actorId, remark }, guard) {
+      if (!UUID_RE.test(id)) return { denial: guard(null) };
+      return transaction(async (client) => {
+        const { rows } = await client.query('SELECT * FROM purchase_orders WHERE id = $1 FOR UPDATE', [id]);
+        const current = rows[0] ? { ...rows[0], line_items: await readLines(client, id) } : null;
+        const denial = guard(current);
+        if (denial) return { denial };
+
+        // Conditional update as well as the lock: belt and braces.
+        const upd = await client.query(
+          `UPDATE purchase_orders
+              SET status = 'SUBMITTED', submitted_at = now(), updated_at = now()
+            WHERE id = $1 AND created_by = $2 AND status IN ('DRAFT', 'REJECTED')
+            RETURNING status`,
+          [id, actorId],
+        );
+        if (upd.rowCount !== 1) return { conflict: true };
+        const action = current.status === 'REJECTED' ? 'RESUBMIT' : 'SUBMIT';
+        const entry = await insertHistory(client, { poId: id, action, from: current.status, to: 'SUBMITTED', actorId, remark });
+        return { entry };
+      });
+    },
+
+    // SUBMITTED -> APPROVED / REJECTED, as ONE conditional UPDATE:
+    //   ... WHERE id = $1 AND status = 'SUBMITTED' AND created_by <> approver
+    // If two approvers click at the same moment, Postgres lets exactly one
+    // UPDATE match; the other sees status <> 'SUBMITTED', updates 0 rows and
+    // gets { conflict: true } (-> 409). No history row is written for it.
+    async decide(id, { actorId, decision, remark }) {
+      if (!UUID_RE.test(id)) return { conflict: true };
+      const to = decision === 'approve' ? 'APPROVED' : 'REJECTED';
+      const action = decision === 'approve' ? 'APPROVE' : 'REJECT';
+      return transaction(async (client) => {
+        const upd = await client.query(
+          `UPDATE purchase_orders SET status = $3, updated_at = now()
+            WHERE id = $1 AND status = 'SUBMITTED' AND created_by <> $2
+            RETURNING id`,
+          [id, actorId, to],
+        );
+        if (upd.rowCount !== 1) return { conflict: true };
+        const entry = await insertHistory(client, { poId: id, action, from: 'SUBMITTED', to, actorId, remark });
+        return { entry };
+      });
     },
   };
 }

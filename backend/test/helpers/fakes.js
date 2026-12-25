@@ -26,9 +26,20 @@ export function fakeUsers() {
 
 export function fakePos(users) {
   const rows = new Map();
+  const history = []; // append-only in the fake too
+  const historyOf = (id) => history.filter((h) => h.po_id === id).map((h) => {
+    const u = users.rows.find((x) => x.id === h.actor_id);
+    return { ...h, actor_username: u.username, actor_full_name: u.full_name };
+  });
+  const addHistory = (poId, action, from, to, actorId, remark) => {
+    const entry = { id: history.length + 1, po_id: poId, action, from_status: from, to_status: to, actor_id: actorId, remark: remark ?? null, created_at: new Date().toISOString() };
+    history.push(entry);
+    return entry;
+  };
   const taken = (num, exceptId) => [...rows.values()].some((r) => r.po_number === num && r.id !== exceptId);
   const api = {
     rows,
+    history,
     failNextWrite: null, // set to an Error to simulate a database failure
     async createDraft({ po, createdBy, pdf }) {
       if (api.failNextWrite) { const e = api.failNextWrite; api.failNextWrite = null; throw e; }
@@ -57,7 +68,30 @@ export function fakePos(users) {
       const r = rows.get(id);
       if (!r) return null;
       const u = users.rows.find((x) => x.id === r.created_by);
-      return { ...structuredClone(r), creator_username: u.username, creator_full_name: u.full_name };
+      return { ...structuredClone(r), creator_username: u.username, creator_full_name: u.full_name, history: historyOf(id) };
+    },
+    async listAwaitingDecision(approverId) {
+      return [...rows.values()].filter((r) => r.status === 'SUBMITTED' && r.created_by !== approverId)
+        .sort((a, b) => a.submitted_at.localeCompare(b.submitted_at))
+        .map((r) => ({ id: r.id, po_number: r.po_number, submitted_at: r.submitted_at }));
+    },
+    async submit(id, { actorId, remark }, guard) {
+      const cur = rows.get(id) ?? null;
+      const denial = guard(cur && structuredClone(cur));
+      if (denial) return { denial };
+      if (!['DRAFT', 'REJECTED'].includes(cur.status) || cur.created_by !== actorId) return { conflict: true };
+      const from = cur.status;
+      cur.status = 'SUBMITTED';
+      cur.submitted_at = new Date(Date.now() + rows.size).toISOString();
+      return { entry: addHistory(id, from === 'REJECTED' ? 'RESUBMIT' : 'SUBMIT', from, 'SUBMITTED', actorId, remark) };
+    },
+    // Same semantics as the conditional UPDATE: only matches SUBMITTED and not own.
+    async decide(id, { actorId, decision, remark }) {
+      const cur = rows.get(id);
+      if (!cur || cur.status !== 'SUBMITTED' || cur.created_by === actorId) return { conflict: true };
+      const to = decision === 'approve' ? 'APPROVED' : 'REJECTED';
+      cur.status = to;
+      return { entry: addHistory(id, decision === 'approve' ? 'APPROVE' : 'REJECT', 'SUBMITTED', to, actorId, remark) };
     },
     async listByCreator(userId) {
       return [...rows.values()].filter((r) => r.created_by === userId)

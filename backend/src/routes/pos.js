@@ -1,7 +1,7 @@
 import { Router } from 'express';
-import { requireAuth, requireCreator } from '../middleware/auth.js';
+import { requireAuth, requireCreator, requireApprover } from '../middleware/auth.js';
 import { uploadPdf } from '../middleware/upload.js';
-import { canView, canEdit } from '../policies/poPolicy.js';
+import { canView, canEdit, canSubmit, canDecide } from '../policies/poPolicy.js';
 import { normalizePoInput, runChecks } from '../validation/poChecks.js';
 import { looksLikePdf } from '../lib/pdf.js';
 import { HttpError } from '../lib/httpError.js';
@@ -10,6 +10,34 @@ import { DuplicatePoNumberError } from '../repositories/pos.js';
 import { logger } from '../lib/logger.js';
 
 const DUPLICATE_MESSAGE = 'This PO number already exists';
+const MAX_REMARK = 1000;
+
+// Remarks/reasons arrive as JSON: { "remark": "..." } (or "reason" for reject).
+function readRemark(req, { key = 'remark', required = false, label = 'Remark' } = {}) {
+  const raw = req.body?.[key];
+  if (raw !== undefined && raw !== null && typeof raw !== 'string') throw new HttpError(400, `${label} must be text.`, { field: key });
+  const text = typeof raw === 'string' ? raw.trim().replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '') : '';
+  if (required && !text) throw new HttpError(400, `${label} is required.`, { field: key });
+  if (text.length > MAX_REMARK) throw new HttpError(400, `${label} must be at most ${MAX_REMARK} characters.`, { field: key });
+  return text || null;
+}
+
+// The PO exactly as stored, in the shape poChecks understands.
+function typedFromRow(row) {
+  return {
+    po_number: row.po_number,
+    po_date: row.po_date,
+    vendor_name: row.vendor_name,
+    total_paise: row.total_paise,
+    line_items: row.line_items.map((l) => ({
+      sku: l.sku,
+      description: l.description,
+      quantity: l.quantity,
+      unit_price_paise: l.unit_price_paise,
+      line_total_paise: l.line_total_paise,
+    })),
+  };
+}
 
 // The PO fields arrive as JSON in the multipart text field "data".
 function readPoInput(req) {
@@ -56,19 +84,17 @@ async function uploadToStorage(storage, buffer) {
 
 // What the API returns for one PO. Never exposes pdf_path (internal).
 function present(row, user) {
-  const po = {
-    po_number: row.po_number,
-    po_date: row.po_date,
-    vendor_name: row.vendor_name,
-    total_paise: row.total_paise,
-    line_items: row.line_items.map((l) => ({
-      sku: l.sku,
-      description: l.description,
-      quantity: l.quantity,
-      unit_price_paise: l.unit_price_paise,
-      line_total_paise: l.line_total_paise,
-    })),
-  };
+  const po = typedFromRow(row);
+  const history = (row.history ?? []).map((h) => ({
+    id: h.id,
+    action: h.action,
+    from_status: h.from_status,
+    to_status: h.to_status,
+    remark: h.remark,
+    at: h.created_at,
+    by: { id: h.actor_id, username: h.actor_username, full_name: h.actor_full_name },
+  }));
+  const lastReject = row.status === 'REJECTED' ? [...history].reverse().find((h) => h.action === 'REJECT') : null;
   return {
     id: row.id,
     ...po,
@@ -77,9 +103,17 @@ function present(row, user) {
     created_by: { id: row.created_by, username: row.creator_username, full_name: row.creator_full_name },
     created_at: row.created_at,
     updated_at: row.updated_at,
+    submitted_at: row.submitted_at,
     pdf: { filename: row.pdf_filename, size_bytes: row.pdf_size_bytes },
     checks: runChecks(po),
-    permissions: { can_edit: canEdit(user, row).ok },
+    rejection: lastReject ? { reason: lastReject.remark, by: lastReject.by, at: lastReject.at } : null,
+    history,
+    // For the UI only (which buttons to show). The server re-checks on every action.
+    permissions: {
+      can_edit: canEdit(user, row).ok,
+      can_submit: canSubmit(user, row).ok,
+      can_decide: canDecide(user, row).ok,
+    },
   };
 }
 
@@ -166,6 +200,59 @@ export function poRouter({ users, pos, storage }) {
     res.json({ po: present(saved, req.user), input_problems: problems });
   });
 
+  // Submit (DRAFT -> SUBMITTED) or resubmit (REJECTED -> SUBMITTED).
+  // Takes no PO values from the browser: it submits what is stored, after
+  // running every check again on those stored values. Body: { remark? }.
+  router.post('/:id/submit', requireCreator, async (req, res) => {
+    const remark = readRemark(req);
+    const result = await pos.submit(req.params.id, { actorId: req.user.id, remark }, (current) => {
+      const d = canSubmit(req.user, current);
+      if (!d.ok) return d;
+      const checks = runChecks(typedFromRow(current));
+      if (!checks.ready_to_submit) {
+        return {
+          status: 422,
+          error: 'This PO has problems that must be fixed before it can be submitted.',
+          issues: checks.issues,
+        };
+      }
+      return null;
+    });
+    if (result.denial) {
+      const err = new HttpError(result.denial.status, result.denial.error);
+      if (result.denial.issues) err.issues = result.denial.issues;
+      throw err;
+    }
+    if (result.conflict) throw new HttpError(409, 'This PO was changed by someone else. Reload the page and try again.');
+
+    logger.info('PO submitted', { poId: req.params.id, userId: req.user.id, action: result.entry.action });
+    res.json({ po: present(await pos.findById(req.params.id), req.user) });
+  });
+
+  // Approve / reject. Only Approvers (403 for anyone else, before anything is
+  // looked up), never on their own PO (403), only while SUBMITTED (409).
+  // The final word is the conditional UPDATE in pos.decide(), which makes two
+  // simultaneous decisions impossible: one wins, the other gets 409.
+  const decide = (decision) => async (req, res) => {
+    const remark = decision === 'reject'
+      ? readRemark(req, { key: 'reason', required: true, label: 'A reason for the rejection' })
+      : readRemark(req);
+
+    const row = await pos.findById(req.params.id);
+    const d = canDecide(req.user, row);
+    if (!d.ok) throw new HttpError(d.status, d.error);
+
+    const result = await pos.decide(req.params.id, { actorId: req.user.id, decision, remark });
+    if (result.conflict) {
+      logger.warn('Decision lost a race or PO changed', { poId: req.params.id, userId: req.user.id, decision });
+      throw new HttpError(409, 'This PO is no longer waiting for a decision. Someone may have just decided it. Reload to see its status.');
+    }
+    logger.info(`PO ${decision === 'approve' ? 'approved' : 'rejected'}`, { poId: req.params.id, userId: req.user.id });
+    res.json({ po: present(await pos.findById(req.params.id), req.user) });
+  };
+  router.post('/:id/approve', requireApprover, decide('approve'));
+  router.post('/:id/reject', requireApprover, decide('reject'));
+
   // Open the original PDF: permission check first, then a short-lived signed
   // URL from the private bucket, as a redirect (works as a plain link).
   router.get('/:id/pdf', async (req, res) => {
@@ -183,5 +270,15 @@ export function poRouter({ users, pos, storage }) {
     res.redirect(302, url);
   });
 
+  return router;
+}
+
+// GET /api/approvals: POs waiting for a decision, oldest submission first.
+export function approvalsRouter({ users, pos }) {
+  const router = Router();
+  router.use(requireAuth(users), requireApprover);
+  router.get('/', async (req, res) => {
+    res.json({ pos: await pos.listAwaitingDecision(req.user.id) });
+  });
   return router;
 }

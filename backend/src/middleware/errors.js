@@ -28,5 +28,8 @@ export function errorHandler(err, req, res, _next) {
 
   logger.warn('Request rejected', meta);
   const message = PARSER_MESSAGES[err.type] ?? (err.expose ? err.message : 'The request could not be processed.');
-  res.status(status).json(err.field ? { error: message, field: err.field } : { error: message });
+  const body = { error: message };
+  if (err.field) body.field = err.field;
+  if (err.issues) body.issues = err.issues; // validation problems blocking a submit
+  res.status(status).json(body);
 }
