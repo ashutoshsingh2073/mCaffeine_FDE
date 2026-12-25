@@ -82,11 +82,14 @@ test('login: cookie is Secure in production', async () => {
   }
 });
 
-test('token contains only the user id (plus iat/exp), no roles', async () => {
+test('token contains only the user id (plus a random token id and iat/exp), no roles', async () => {
   const res = await login({ username: 'lead1', password: 'correct-password' });
   const token = res.headers['set-cookie'][0].split(';')[0].split('=')[1];
   const payload = jwt.decode(token);
-  assert.deepEqual(Object.keys(payload).sort(), ['exp', 'iat', 'sub']);
+  assert.deepEqual(Object.keys(payload).sort(), ['exp', 'iat', 'jti', 'sub']);
+  assert.match(payload.jti, /^[0-9a-f-]{36}$/);
+  const again = jwt.decode((await login({ username: 'lead1', password: 'correct-password' })).headers['set-cookie'][0].split(';')[0].split('=')[1]);
+  assert.notEqual(again.jti, payload.jti, 'every login gets its own token id');
   assert.equal(payload.sub, ID.lead1);
   assert.equal(payload.exp - payload.iat, 8 * 60 * 60);
 });
@@ -103,8 +106,8 @@ test('/me: 401 without a cookie', async () => {
 });
 
 test('/me: 401 with a tampered, wrongly-signed or expired token', async () => {
-  const forged = jwt.sign({}, 'some-other-secret-some-other-secret!!', { subject: ID.lead1 });
-  const expired = jwt.sign({}, process.env.JWT_SECRET, { subject: ID.lead1, expiresIn: -10 });
+  const forged = jwt.sign({}, 'some-other-secret-some-other-secret!!', { subject: ID.lead1, jwtid: 'x' });
+  const expired = jwt.sign({}, process.env.JWT_SECRET, { subject: ID.lead1, jwtid: 'x', expiresIn: -10 });
   const none = jwt.sign({ sub: ID.lead1 }, '', { algorithm: 'none' });
   for (const token of ['garbage', forged, expired, none]) {
     const res = await request(app()).get('/api/auth/me').set('Cookie', `${SESSION_COOKIE}=${token}`);
@@ -150,7 +153,7 @@ test('logout revokes the token on the server: a copied cookie stops working', as
   assert.equal((await request(app()).get('/api/auth/me').set('Cookie', copied)).status, 401);
 
   // A session on another device (a different token) is unaffected.
-  const other = `${SESSION_COOKIE}=${jwt.sign({ iat: Math.floor(Date.now() / 1000) - 60 }, process.env.JWT_SECRET, { subject: ID.lead1, expiresIn: 3600 })}`;
+  const other = `${SESSION_COOKIE}=${jwt.sign({ iat: Math.floor(Date.now() / 1000) - 60 }, process.env.JWT_SECRET, { subject: ID.lead1, jwtid: 'other-device', expiresIn: 3600 })}`;
   assert.equal((await request(app()).get('/api/auth/me').set('Cookie', other)).status, 200);
 });
 

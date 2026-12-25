@@ -5,10 +5,11 @@
 //   user and the router sends them to the login page.
 
 export class ApiError extends Error {
-  constructor(status, message, field) {
+  constructor(status, message, field, issues) {
     super(message);
     this.status = status;
-    this.field = field; // which form input the server is complaining about, if any
+    this.field = field;   // which form input the server is complaining about, if any
+    this.issues = issues; // validation problems that blocked a submit, if any
   }
 }
 
@@ -34,7 +35,10 @@ export async function api(path, { method = 'GET', body, redirectOn401 = true } =
     if (res.status === 401 && redirectOn401) {
       window.dispatchEvent(new Event('auth:unauthorized'));
     }
-    throw new ApiError(res.status, data?.error || 'Something went wrong. Please try again.', data?.field);
+    // Only ever show the server's friendly message. For unexpected answers
+    // (e.g. a proxy error page) fall back to a generic one, never raw output.
+    const message = typeof data?.error === 'string' ? data.error : 'Something went wrong. Please try again.'
+    throw new ApiError(res.status, message, data?.field, Array.isArray(data?.issues) ? data.issues : undefined);
   }
   return data;
 }

@@ -12,8 +12,7 @@
     "dev": "node --watch src/server.js",
     "migrate": "node scripts/migrate.js",
     "seed:users": "node scripts/seed-users.js",
-    "test:attack": "node test/e2e/login-attack.js",
-    "test:e2e": "node test/e2e/po-drafts.js && node test/e2e/workflow.js"
+    "test:api": "node test/api/run.js"
   },
   "keywords": [],
   "author": "",
@@ -35,6 +34,7 @@
     "pg": "^8.23.1"
   },
   "devDependencies": {
+    "embedded-postgres": "17.12.0-beta.19",
     "supertest": "^7.3.2"
   }
 }

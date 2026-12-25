@@ -115,3 +115,37 @@ input:disabled { background: #f6f8fa; color: #1f2328; }
 .status-submitted { background: #ddf4ff; color: #0969da; border-color: #b6e3ff; }
 .status-approved { background: #dafbe1; color: #1a7f37; border-color: #aceebb; }
 .status-rejected { background: #ffebe9; color: #cf222e; border-color: #ffcecb; }
+
+/* ---- workflow screens ---- */
+.state { margin: 1rem 0; }
+.error-box { background: #fff5f5; border: 1px solid #ffcecb; border-radius: 8px; padding: 0.75rem 1rem; color: var(--danger); }
+.error-box p { margin: 0 0 0.5rem; }
+.spaced { margin-top: 2.5rem; }
+.toolbar { margin: 0.75rem 0; }
+.pdf-row { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.strong { font-weight: 700; }
+.details { display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 1.25rem; margin: 0; }
+.details dt { color: var(--muted); }
+.details dd { margin: 0; }
+.table tfoot td { font-weight: 600; background: #f6f8fa; }
+textarea { font: inherit; padding: 0.5rem 0.6rem; border: 1px solid var(--border); border-radius: 6px; width: 100%; margin-top: 0.25rem; resize: vertical; }
+textarea.invalid { border-color: var(--danger); background: #fff5f5; }
+.card label { font-weight: 600; font-size: 0.9rem; display: block; }
+.danger-notice { background: #fff5f5; border-color: #ffcecb; color: #1f2328; }
+.danger-notice .reason { margin: 0.25rem 0; font-size: 1.05rem; }
+.ok-notice { background: #dafbe1; border-color: #aceebb; }
+.mismatch { background: #fff5f5; border: 1px solid #ffcecb; border-radius: 6px; padding: 0.6rem 0.8rem; margin-bottom: 0.75rem; }
+.mismatch p { margin: 0.25rem 0 0; }
+button.approve { background: #1a7f37; border-color: #1a7f37; }
+button.reject { background: var(--danger); border-color: var(--danger); }
+.decision { border-width: 2px; border-color: #b6e3ff; }
+.history { list-style: none; margin: 0; padding: 0; }
+.history li { border-left: 3px solid var(--border); padding: 0.25rem 0 0.75rem 0.9rem; }
+.history li.history-approve { border-color: #1a7f37; }
+.history li.history-reject { border-color: var(--danger); }
+.history li.history-submit, .history li.history-resubmit { border-color: var(--primary); }
+.history .remark { margin-top: 0.2rem; }
+
+/* Live updates */
+.pill-new { margin-left: 0.5rem; padding: 0.05rem 0.45rem; border-radius: 999px; background: #0969da; color: #fff; font-size: 0.72rem; font-weight: 600; vertical-align: middle; }
+.live-notice { background: #ddf4ff; border: 1px solid #54aeff; padding: 0.5rem 0.75rem; border-radius: 6px; }

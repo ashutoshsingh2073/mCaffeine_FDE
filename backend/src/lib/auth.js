@@ -31,15 +31,22 @@ function secret() {
 // The token carries ONLY the user id (as `sub`). Roles are deliberately not in
 // it: they are read from the database on every request, so a role change or a
 // deactivation takes effect immediately instead of after the token expires.
+// The token carries the user id (sub) plus a random token id (jti). The jti
+// holds no user data; it only makes every login a distinct token, so logging
+// out on one device never logs out another session of the same user.
 export function signSession(userId) {
-  return jwt.sign({}, secret(), { subject: String(userId), expiresIn: SESSION_TTL_SECONDS, algorithm: 'HS256' });
+  return jwt.sign({}, secret(), {
+    subject: String(userId), jwtid: crypto.randomUUID(), expiresIn: SESSION_TTL_SECONDS, algorithm: 'HS256',
+  });
 }
 
 // Returns { userId, expiresAt } or throws if the token is invalid, tampered or
 // expired. Only HS256 is accepted (blocks alg=none and algorithm swaps).
 export function verifySession(token) {
   const payload = jwt.verify(token, secret(), { algorithms: ['HS256'] });
-  if (typeof payload.sub !== 'string' || typeof payload.exp !== 'number') throw new Error('Malformed token');
+  if (typeof payload.sub !== 'string' || typeof payload.exp !== 'number' || typeof payload.jti !== 'string') {
+    throw new Error('Malformed token');
+  }
   return { userId: payload.sub, expiresAt: new Date(payload.exp * 1000) };
 }
 
