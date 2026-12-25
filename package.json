@@ -1,0 +1,13 @@
+{
+  "name": "mcaffeine-fde-po-tool",
+  "private": true,
+  "description": "PO approval tool: React frontend served by a Node/Express backend as one service",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "npm ci --prefix backend --omit=dev && npm ci --prefix frontend --include=dev && npm run build --prefix frontend",
+    "start": "node backend/src/server.js",
+    "test": "npm test --prefix backend"
+  }
+}

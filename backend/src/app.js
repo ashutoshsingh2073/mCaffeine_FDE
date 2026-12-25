@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
 import { healthRouter } from './routes/health.js';
@@ -5,14 +8,32 @@ import { testRouter } from './routes/test.js';
 import { notFound, errorHandler } from './middleware/errors.js';
 import { pingDatabase } from './lib/db.js';
 
-export function createApp({ checkDb = pingDatabase } = {}) {
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+// Built React app (created by `npm run build` at the repo root).
+const DEFAULT_FRONTEND_DIST = path.resolve(__dirname, '../../frontend/dist');
+
+export function createApp({ checkDb = pingDatabase, frontendDist = DEFAULT_FRONTEND_DIST } = {}) {
   const app = express();
 
-  app.use(cors({ origin: process.env.CORS_ORIGIN || true, credentials: true }));
+  // In production the frontend is served from this same origin, so CORS is not
+  // needed. It is only enabled when CORS_ORIGIN is set (e.g. a separate dev server).
+  if (process.env.CORS_ORIGIN) {
+    app.use(cors({ origin: process.env.CORS_ORIGIN, credentials: true }));
+  }
   app.use(express.json({ limit: '1mb' }));
 
+  // API and health routes come first so they are never shadowed by the SPA.
   app.use(healthRouter({ checkDb }));
   app.use('/api', testRouter);
+  app.use('/api', notFound); // unknown /api/* paths get a JSON 404, not index.html
+
+  // Serve the React build, and send index.html for any other GET so that
+  // client-side routes (e.g. /pos/123) survive a page refresh.
+  const indexHtml = path.join(frontendDist, 'index.html');
+  if (fs.existsSync(indexHtml)) {
+    app.use(express.static(frontendDist, { index: false, maxAge: '1h' }));
+    app.get('/{*splat}', (_req, res) => res.sendFile(indexHtml));
+  }
 
   app.use(notFound);
   app.use(errorHandler);

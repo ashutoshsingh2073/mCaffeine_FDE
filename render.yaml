@@ -1,0 +1,21 @@
+# Render Blueprint: one free web service that runs the Express backend,
+# which also serves the built React frontend.
+services:
+  - type: web
+    name: mcaffeine-po-tool
+    runtime: node
+    plan: free
+    region: singapore          # same region as the Supabase project (ap-southeast-1)
+    buildCommand: npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATABASE_URL
+        sync: false            # secret: entered in the Render dashboard
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
