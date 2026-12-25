@@ -88,16 +88,19 @@ export function createPoRepo(getPool) {
   return {
     // Creates a DRAFT. Throws DuplicatePoNumberError if the number is taken
     // (decided by the database's unique constraint, so it holds under races).
-    async createDraft({ po, createdBy, pdf }) {
+    // `extraction` = { method, extractedTotalPaise }, decided by the server
+    // (verified reading receipt), never taken from the browser.
+    async createDraft({ po, createdBy, pdf, extraction = { method: 'manual', extractedTotalPaise: null } }) {
       try {
         return await transaction(async (client) => {
           const { rows } = await client.query(
             `INSERT INTO purchase_orders
-               (po_number, po_date, vendor_name, total_paise, extraction_method,
+               (po_number, po_date, vendor_name, total_paise, extraction_method, extracted_total_paise,
                 pdf_path, pdf_filename, pdf_size_bytes, created_by)
-             VALUES ($1, $2, $3, $4, 'manual', $5, $6, $7, $8)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
              RETURNING id`,
-            [po.po_number, po.po_date, po.vendor_name, po.total_paise, pdf.path, pdf.filename, pdf.size, createdBy],
+            [po.po_number, po.po_date, po.vendor_name, po.total_paise, extraction.method, extraction.extractedTotalPaise,
+              pdf.path, pdf.filename, pdf.size, createdBy],
           );
           await insertLines(client, rows[0].id, po.line_items);
           return rows[0].id;
@@ -113,7 +116,9 @@ export function createPoRepo(getPool) {
     // a denial { status, error } to refuse: so the permission/status check and
     // the write can't be split by a concurrent submit.
     // Returns { denial } or { oldPdfPath } (the replaced file, if any).
-    async updateContents(id, { po, pdf }, guard) {
+    // When a new PDF is given, `extraction` describes how it was read; without
+    // a new PDF the stored method and extracted total are kept.
+    async updateContents(id, { po, pdf, extraction }, guard) {
       if (!UUID_RE.test(id)) return { denial: guard(null) };
       try {
         return await transaction(async (client) => {
@@ -130,9 +135,12 @@ export function createPoRepo(getPool) {
                     pdf_path = COALESCE($6, pdf_path),
                     pdf_filename = COALESCE($7, pdf_filename),
                     pdf_size_bytes = COALESCE($8, pdf_size_bytes),
+                    extraction_method = CASE WHEN $6::text IS NULL THEN extraction_method ELSE $9 END,
+                    extracted_total_paise = CASE WHEN $6::text IS NULL THEN extracted_total_paise ELSE $10::bigint END,
                     updated_at = now()
               WHERE id = $1`,
-            [id, po.po_number, po.po_date, po.vendor_name, po.total_paise, pdf?.path ?? null, pdf?.filename ?? null, pdf?.size ?? null],
+            [id, po.po_number, po.po_date, po.vendor_name, po.total_paise, pdf?.path ?? null, pdf?.filename ?? null, pdf?.size ?? null,
+              extraction?.method ?? 'manual', extraction?.extractedTotalPaise ?? null],
           );
           await client.query('DELETE FROM po_line_items WHERE po_id = $1', [id]);
           await insertLines(client, id, po.line_items);
@@ -142,6 +150,13 @@ export function createPoRepo(getPool) {
         if (isDuplicatePoNumber(err)) throw new DuplicatePoNumberError();
         throw err;
       }
+    },
+
+    // Only says whether the number is taken (the same fact a 409 reveals).
+    async poNumberExists(poNumber) {
+      if (!poNumber) return false;
+      const { rows } = await db().query('SELECT 1 FROM purchase_orders WHERE po_number = $1', [poNumber]);
+      return rows.length > 0;
     },
 
     async findById(id) {

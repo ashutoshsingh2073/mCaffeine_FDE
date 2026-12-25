@@ -149,3 +149,16 @@ button.reject { background: var(--danger); border-color: var(--danger); }
 /* Live updates */
 .pill-new { margin-left: 0.5rem; padding: 0.05rem 0.45rem; border-radius: 999px; background: #0969da; color: #fff; font-size: 0.72rem; font-weight: 600; vertical-align: middle; }
 .live-notice { background: #ddf4ff; border: 1px solid #54aeff; padding: 0.5rem 0.75rem; border-radius: 6px; }
+
+/* PDF reading */
+input.missing { background: #fff8c5; border-color: #d4a72c; }
+.field-missing { color: #7d4e00; font-size: 0.85rem; margin: 0.25rem 0 0; }
+.cell-missing { display: block; color: #7d4e00; font-size: 0.72rem; }
+.reading-pdf { color: #0969da; font-weight: 600; }
+.read-notice { background: #ddf4ff; border: 1px solid #54aeff; padding: 0.5rem 0.75rem; border-radius: 6px; margin-top: 0.5rem; }
+.read-offer { margin-top: 0.5rem; }
+.changed-tag { color: #9a6700; font-weight: 600; }
+.pdf-total { font-weight: 600; background: #fff8c5; padding: 0 0.25rem; border-radius: 3px; }
+.changed-notice { margin: 0.35rem 0 0; }
+fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
+fieldset.plain:disabled { opacity: 0.6; }

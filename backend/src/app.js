@@ -25,6 +25,7 @@ export function createApp({
   storage = createStorage(),
   frontendDist = DEFAULT_FRONTEND_DIST,
   rateLimit = {},
+  extractLimit, // optional override of the PDF-reading rate limit (tests)
 } = {}) {
   const app = express();
   // Render terminates HTTPS at a proxy that appends the client IP to
@@ -47,7 +48,7 @@ export function createApp({
   app.use('/api', (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }); // never cache API answers
   app.use('/api', testRouter);
   app.use('/api/auth', authRouter({ users, rateLimit }));
-  app.use('/api/pos', poRouter({ users, pos, storage }));
+  app.use('/api/pos', poRouter({ users, pos, storage, ...(extractLimit && { extractLimit }) }));
   app.use('/api/approvals', approvalsRouter({ users, pos }));
   app.use('/api', notFound); // unknown /api/* paths get a JSON 404, not index.html
 

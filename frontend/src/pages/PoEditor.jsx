@@ -1,7 +1,7 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import {
-  normalizePoInput, runChecks, parseFlexibleDate, formatDate, formatINR, paiseToRupeeString,
+  normalizePoInput, runChecks, parseFlexibleDate, parseMoney, formatDate, formatINR, paiseToRupeeString,
 } from '@po-checks'
 import { api } from '../api.js'
 import { StatusBadge } from '../components/Layout.jsx'
@@ -11,6 +11,22 @@ const MAX_PDF_BYTES = 5 * 1024 * 1024
 let rowKey = 0
 const emptyLine = () => ({ key: ++rowKey, sku: '', description: '', quantity: '', unit_price: '', line_total: '' })
 const emptyForm = () => ({ po_number: '', po_date: '', vendor_name: '', total: '', line_items: [emptyLine()] })
+
+const LINE_FIELDS = ['sku', 'description', 'quantity', 'unit_price', 'line_total']
+
+// Details read from a PDF -> editable strings, exactly as printed. Each line
+// remembers which of its values were not found, so they can be highlighted.
+function formFromRead(fields) {
+  return {
+    po_number: fields.po_number,
+    po_date: fields.po_date,
+    vendor_name: fields.vendor_name,
+    total: fields.total,
+    line_items: fields.line_items.length
+      ? fields.line_items.map((l) => ({ key: ++rowKey, ...Object.fromEntries(LINE_FIELDS.map((f) => [f, l[f] ?? ''])), missing: LINE_FIELDS.filter((f) => !l[f]) }))
+      : [emptyLine()],
+  }
+}
 
 // Server PO -> editable strings
 function formFromPo(po) {
@@ -62,6 +78,17 @@ export function PoEditor({ initialPo, onChanged, flash = '' }) {
   const [notice, setNotice] = useState(flash)
   const [touched, setTouched] = useState(!isNew)
 
+  // Reading the PDF to pre-fill the form. The server decides how it was read;
+  // the receipt proves it when the same file is saved.
+  const [reading, setReading] = useState(null)       // null | { status, message, missingCount, noLines }
+  const [missing, setMissing] = useState(() => new Set()) // header fields not found in the PDF
+  const [receipt, setReceipt] = useState(null)       // { file, value } for the file that was read
+  const [readTotal, setReadTotal] = useState(null)   // total exactly as read (to spot later changes)
+  const [dupWarning, setDupWarning] = useState(null)
+  const userEdited = useRef(false)                   // has the creator typed anything?
+  const pdfUrl = useMemo(() => (file ? URL.createObjectURL(file) : null), [file])
+  useEffect(() => () => { if (pdfUrl) URL.revokeObjectURL(pdfUrl) }, [pdfUrl])
+
   // Live checks with the SAME code the server runs. Advisory only: the
   // server runs them again on save and on submit, on the stored values.
   const { checks, typedTotal } = useMemo(() => {
@@ -72,6 +99,7 @@ export function PoEditor({ initialPo, onChanged, flash = '' }) {
   const totalMismatch = checks.issues.some((i) => i.code === 'total_mismatch')
   const issueFor = (field) => {
     if (serverError?.field === field) return serverError.message
+    if (field === 'po_number' && dupWarning) return dupWarning
     if (!touched) return null // don't shout at an empty new form
     return checks.issues.find((i) => i.field === field)?.message ?? null
   }
@@ -80,11 +108,13 @@ export function PoEditor({ initialPo, onChanged, flash = '' }) {
   function changed() {
     setTouched(true)
     setNotice('')
+    userEdited.current = true
   }
   function update(field, value) {
     setForm((f) => ({ ...f, [field]: value }))
     changed()
     if (serverError?.field === field) setServerError(null)
+    if (field === 'po_number') setDupWarning(null)
   }
   function updateLine(index, field, value) {
     setForm((f) => ({ ...f, line_items: f.line_items.map((l, i) => (i === index ? { ...l, [field]: value } : l)) }))
@@ -113,6 +143,85 @@ export function PoEditor({ initialPo, onChanged, flash = '' }) {
       return
     }
     setFile(f)
+    setReceipt(null)
+    setMissing(new Set())
+    setDupWarning(null)
+    if (!f) { setReading(null); return }
+    // A new PO with nothing typed yet is filled straight away. Otherwise ask
+    // first, so details the creator already entered aren't overwritten.
+    if (isNew && !po && !userEdited.current) readPdf(f)
+    else setReading({ status: 'offer' })
+  }
+
+  // When a PDF can't be read, empty the form: values still on screen would
+  // belong to whatever was there before (e.g. an earlier PDF), not to this file.
+  function clearForm() {
+    setForm(emptyForm())
+    setMissing(new Set())
+    setReceipt(null)
+    setReadTotal(null)
+    setDupWarning(null)
+    setTouched(false)
+    setSubmitBlocked(false)
+    userEdited.current = false
+  }
+
+  // The server refused the reading receipt (older than 8 hours, or not
+  // verifiable). Read the same file again for a fresh receipt, keeping
+  // everything the creator entered in the form.
+  async function readAgainKeepingForm() {
+    if (!file) return
+    setServerError(null)
+    setReading({ status: 'reading' })
+    const body = new FormData()
+    body.append('pdf', file)
+    try {
+      const d = await api('/api/pos/extract', { method: 'POST', body })
+      if (d.status === 'read') {
+        setReceipt({ file, value: d.receipt })
+        setReadTotal(d.fields.total)
+        setReading({ status: 'refreshed' })
+      } else {
+        setReading({ status: d.status, message: d.message })
+      }
+    } catch (err) {
+      setReading({ status: 'failed', message: err.message })
+    }
+  }
+
+  async function readPdf(f) {
+    setReading({ status: 'reading' })
+    setServerError(null)
+    setDupWarning(null)
+    const body = new FormData()
+    body.append('pdf', f)
+    try {
+      const d = await api('/api/pos/extract', { method: 'POST', body })
+      if (d.status === 'read') {
+        setForm(formFromRead(d.fields))
+        setMissing(new Set(d.missing.filter((m) => !m.startsWith('line_items'))))
+        setReceipt({ file: f, value: d.receipt })
+        setReadTotal(d.fields.total)
+        setDupWarning(d.duplicate_po_number)
+        setTouched(true) // show what the checks found in the values as read
+        setNotice('')
+        setReading({ status: 'read', missingCount: d.missing.length, noLines: d.missing.includes('line_items') })
+      } else {
+        clearForm()
+        setReading({ status: d.status, message: d.message })
+      }
+    } catch (err) {
+      clearForm()
+      if (err.status === 400 && err.field === 'pdf') {
+        // Not usable at all (e.g. password-protected): it can't be saved either.
+        setServerError({ field: 'pdf', message: err.message })
+        setFile(null)
+        if (fileInput.current) fileInput.current.value = ''
+        setReading(null)
+      } else {
+        setReading({ status: 'failed', message: err.message })
+      }
+    }
   }
 
   // Saves the form (create or update). Returns the saved PO, or null on error.
@@ -122,11 +231,15 @@ export function PoEditor({ initialPo, onChanged, flash = '' }) {
     const body = new FormData()
     body.append('data', JSON.stringify(payloadFromForm(form)))
     if (file) body.append('pdf', file)
+    if (file && receipt?.file === file && receipt.value) body.append('extraction_receipt', receipt.value)
     try {
       const d = await api(po ? `/api/pos/${po.id}` : '/api/pos', { method: po ? 'PUT' : 'POST', body })
       setPo(d.po)
       setForm(formFromPo(d.po))
       setFile(null)
+      setReceipt(null)
+      setReading(null)
+      setMissing(new Set())
       if (fileInput.current) fileInput.current.value = ''
       return d.po
     } catch (err) {
@@ -177,17 +290,26 @@ export function PoEditor({ initialPo, onChanged, flash = '' }) {
   }
 
   const field = (name, label, props = {}) => {
-    const issue = issueFor(name)
+    const notFound = missing.has(name) && !form[name].trim()
+    const issue = notFound ? null : issueFor(name)
     return (
       <div className="field">
         <label htmlFor={name}>{label}</label>
         <input id={name} value={form[name]} onChange={(e) => update(name, e.target.value)}
-          aria-invalid={!!issue} aria-describedby={issue ? `${name}-issue` : undefined}
-          className={issue ? 'invalid' : ''} {...props} />
+          aria-invalid={!!issue || notFound} aria-describedby={issue || notFound ? `${name}-issue` : undefined}
+          className={notFound ? 'missing' : issue ? 'invalid' : ''} {...props} />
+        {notFound && <p id={`${name}-issue`} className="field-missing">Not found in the PDF. Please fill this in.</p>}
         {issue && <p id={`${name}-issue`} className="field-issue">{issue}</p>}
       </div>
     )
   }
+
+  // Total as read from the PDF (this reading, or the one stored with the PO).
+  const pdfTotalPaise = receipt && readTotal !== null
+    ? (parseMoney(readTotal).value ?? null)
+    : (!file ? po?.extracted_total_paise ?? null : null)
+  const totalChangedFromPdf = pdfTotalPaise !== null && typedTotal !== pdfTotalPaise
+  const busyReading = reading?.status === 'reading'
 
   const resubmit = po?.status === 'REJECTED'
 
@@ -213,11 +335,39 @@ export function PoEditor({ initialPo, onChanged, flash = '' }) {
             <label htmlFor="pdf">{po ? 'Replace PDF (optional)' : 'PO PDF (required, max 5 MB)'}</label>
             <input id="pdf" ref={fileInput} type="file" accept="application/pdf,.pdf" onChange={chooseFile}
               className={pdfError ? 'invalid' : ''} aria-invalid={!!pdfError} />
-            {file && <p className="muted small">Selected: {file.name} ({sizeLabel(file.size)}). It will be saved when you save or submit.</p>}
+            {file && (
+              <p className="muted small">
+                Selected: {file.name} ({sizeLabel(file.size)}). It will be saved when you save or submit.{' '}
+                {pdfUrl && <a href={pdfUrl} target="_blank" rel="noopener noreferrer">View selected PDF ↗</a>}
+              </p>
+            )}
             {pdfError && <p className="field-issue">{pdfError}</p>}
           </div>
+          {reading?.status === 'reading' && <p className="reading-pdf" role="status">Reading the PDF… this takes a few seconds.</p>}
+          {reading?.status === 'offer' && file && (
+            <div className="read-offer">
+              <button type="button" className="secondary" onClick={() => readPdf(file)}>Fill the form from this PDF</button>
+              <span className="small muted"> Replaces what is in the form below with the details read from the PDF.</span>
+            </div>
+          )}
+          {reading?.status === 'read' && (
+            <div className="read-notice" role="status">
+              <strong>Details read from the PDF.</strong> Check every value against the PDF before saving: nothing
+              is submitted until you click “{resubmit ? 'Save & resubmit' : 'Save & submit for approval'}”.
+              {reading.missingCount > 0 && <> {reading.missingCount} {reading.missingCount === 1 ? 'value was' : 'values were'} not found and {reading.missingCount === 1 ? 'is' : 'are'} highlighted in yellow.</>}
+            </div>
+          )}
+          {reading?.status === 'refreshed' && (
+            <p className="read-notice" role="status">The PDF was read again. Everything you entered was kept, so you can save now.</p>
+          )}
+          {(reading?.status === 'unreadable' || reading?.status === 'failed') && (
+            <p className="notice" role="status">{reading.message}</p>
+          )}
         </div>
 
+        {/* Locked while the PDF is being read, so the result can't overwrite
+            (or, if unreadable, wipe) something typed in the meantime. */}
+        <fieldset className="plain" disabled={busyReading} aria-busy={busyReading}>
         <div className="card">
           <h2>PO details</h2>
           <div className="grid">
@@ -230,6 +380,9 @@ export function PoEditor({ initialPo, onChanged, flash = '' }) {
 
         <div className="card">
           <h2>Line items</h2>
+          {reading?.status === 'read' && reading.noLines && form.line_items.every((l) => LINE_FIELDS.every((f) => !l[f].trim())) && (
+            <p className="field-missing">No line items were found in the PDF. Add them by hand from the PDF.</p>
+          )}
           {issueFor('line_items') && <p className="field-issue">{issueFor('line_items')}</p>}
           <table className="table lines">
             <thead>
@@ -241,12 +394,14 @@ export function PoEditor({ initialPo, onChanged, flash = '' }) {
             <tbody>
               {form.line_items.map((l, i) => {
                 const cell = (name, props = {}) => {
-                  const issue = issueFor(`line_items[${i}].${name}`)
+                  const notFound = l.missing?.includes(name) && !l[name].trim()
+                  const issue = notFound ? null : issueFor(`line_items[${i}].${name}`)
                   return (
                     <td>
                       <input aria-label={`Line ${i + 1} ${name.replace('_', ' ')}`} value={l[name]}
-                        onChange={(e) => updateLine(i, name, e.target.value)} className={issue ? 'invalid' : ''}
-                        aria-invalid={!!issue} {...props} />
+                        onChange={(e) => updateLine(i, name, e.target.value)} className={notFound ? 'missing' : issue ? 'invalid' : ''}
+                        aria-invalid={!!issue || notFound} {...props} />
+                      {notFound && <span className="cell-missing">Not found in PDF</span>}
                       {issue && <span className="cell-issue">{issue.replace(/^Line \d+: /, '')}</span>}
                     </td>
                   )
@@ -282,6 +437,12 @@ export function PoEditor({ initialPo, onChanged, flash = '' }) {
               {checks.totals_match === null && <span className="muted">{checks.line_items_checked ? 'Not checked yet' : 'Line items not checked'}</span>}
             </dd>
           </dl>
+          {totalChangedFromPdf && (
+            <p className="small notice">
+              The total read from the PDF was <strong>{formatINR(pdfTotalPaise)}</strong>. You entered a different total, so the
+              approver will see both.
+            </p>
+          )}
           {totalMismatch && (
             <div className="mismatch" role="alert">
               <strong>The PO total doesn’t match the line items.</strong>
@@ -314,11 +475,19 @@ export function PoEditor({ initialPo, onChanged, flash = '' }) {
           <p className="small muted">Submitting saves your changes and locks the PO until an approver decides.</p>
         </div>
 
-        {serverError && <p className="error" role="alert">{serverError.message}</p>}
+        </fieldset>
+
+        {serverError?.field === 'extraction_receipt' ? (
+          <div className="error" role="alert">
+            {serverError.message}{' '}
+            {file && <button type="button" className="secondary" onClick={readAgainKeepingForm}>Read the PDF again</button>}
+            <p className="small muted">Reading it again keeps everything you entered in the form.</p>
+          </div>
+        ) : serverError && <p className="error" role="alert">{serverError.message}</p>}
 
         <div className="actions">
-          <button type="submit" className="secondary" disabled={!!busy}>{busy === 'save' ? 'Saving…' : 'Save draft'}</button>
-          <button type="button" disabled={!!busy} onClick={submit}>
+          <button type="submit" className="secondary" disabled={!!busy || busyReading}>{busy === 'save' ? 'Saving…' : 'Save draft'}</button>
+          <button type="button" disabled={!!busy || busyReading} onClick={submit}>
             {busy === 'submit' ? 'Submitting…' : resubmit ? 'Save & resubmit' : 'Save & submit for approval'}
           </button>
         </div>

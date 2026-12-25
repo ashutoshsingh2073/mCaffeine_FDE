@@ -17,3 +17,10 @@ export const ACTION_LABELS = {
   APPROVE: 'Approved',
   REJECT: 'Rejected',
 }
+
+// How the PO details were entered (decided by the server).
+export const METHOD_LABELS = {
+  text_layer: 'Read from the PDF text',
+  ocr: 'Read from the PDF by OCR (scanned)',
+  manual: 'Entered manually',
+}

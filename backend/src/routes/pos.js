@@ -3,7 +3,12 @@ import { requireAuth, requireCreator, requireApprover } from '../middleware/auth
 import { uploadPdf } from '../middleware/upload.js';
 import { canView, canEdit, canSubmit, canDecide } from '../policies/poPolicy.js';
 import { normalizePoInput, runChecks } from '../validation/poChecks.js';
+import { rateLimit } from 'express-rate-limit';
 import { looksLikePdf } from '../lib/pdf.js';
+import { needsPassword } from '../extraction/textLayer.js';
+import { extractPo } from '../extraction/extractPo.js';
+import { ExtractionError } from '../extraction/errors.js';
+import { signReceipt, verifyReceipt } from '../extraction/receipt.js';
 import { HttpError } from '../lib/httpError.js';
 import { removeQuietly, SIGNED_URL_SECONDS } from '../lib/storage.js';
 import { DuplicatePoNumberError } from '../repositories/pos.js';
@@ -60,14 +65,25 @@ function readPoInput(req) {
   return { po, problems };
 }
 
-function readPdf(req, { required }) {
+const PASSWORD_MESSAGE = 'This PDF is password-protected. Remove the password and upload it again, or enter the details by hand.';
+
+async function readPdf(req, { required, missingMessage = 'Attach the PO PDF to save a draft.' }) {
   if (!req.file) {
-    if (required) throw new HttpError(400, 'Attach the PO PDF to save a draft.', { field: 'pdf' });
+    if (required) throw new HttpError(400, missingMessage, { field: 'pdf' });
     return null;
   }
   if (!looksLikePdf(req.file.buffer)) {
     throw new HttpError(400, 'This file is not a valid PDF. Please upload the PO as a PDF.', { field: 'pdf' });
   }
+  // A PDF that needs a password can't be read by us or opened by the approver.
+  let locked;
+  try {
+    locked = await needsPassword(req.file.buffer);
+  } catch (err) {
+    if (err instanceof ExtractionError) throw new HttpError(503, err.userMessage, { field: 'pdf' });
+    throw err;
+  }
+  if (locked) throw new HttpError(400, PASSWORD_MESSAGE, { field: 'pdf' });
   // Display name only. Strip path parts and control characters.
   const filename = (req.file.originalname || 'po.pdf').split(/[\\/]/).pop().replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 200) || 'po.pdf';
   return { buffer: req.file.buffer, filename, size: req.file.size };
@@ -100,6 +116,11 @@ function present(row, user) {
     ...po,
     status: row.status,
     extraction_method: row.extraction_method,
+    // The total as read from the PDF (null if typed by hand / not found), so
+    // the approver can see when the creator changed it.
+    extracted_total_paise: row.extracted_total_paise ?? null,
+    total_changed_from_pdf: row.extracted_total_paise !== null && row.extracted_total_paise !== undefined
+      && row.extracted_total_paise !== row.total_paise,
     created_by: { id: row.created_by, username: row.creator_username, full_name: row.creator_full_name },
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -117,9 +138,65 @@ function present(row, user) {
   };
 }
 
-export function poRouter({ users, pos, storage }) {
+const RECEIPT_MESSAGES = {
+  expired: 'The details read from this PDF are more than 8 hours old. Please read the PDF again before saving.',
+  invalid: 'The details read from this PDF could not be verified. Please read the PDF again before saving.',
+};
+
+// How a saved PDF was read. No receipt: typed by hand ("manual"). A receipt
+// that is expired or doesn't verify for this exact file and user is refused,
+// so the creator reads the PDF again (nothing is uploaded or saved first).
+function extractionFor(req, pdf) {
+  const receipt = req.body?.extraction_receipt;
+  if (receipt === undefined || receipt === '') return { method: 'manual', extractedTotalPaise: null };
+  const verified = verifyReceipt(receipt, { userId: req.user.id, buffer: pdf.buffer });
+  if (!verified.ok) {
+    logger.warn('Reading receipt refused', { userId: req.user.id, reason: verified.reason });
+    throw new HttpError(400, RECEIPT_MESSAGES[verified.reason], { field: 'extraction_receipt' });
+  }
+  return { method: verified.method, extractedTotalPaise: verified.extractedTotalPaise };
+}
+
+export function poRouter({ users, pos, storage, extractLimit = { windowMs: 10 * 60 * 1000, limit: 30 } }) {
   const router = Router();
   router.use(requireAuth(users)); // 401 for every PO route without a valid login
+
+  const extractLimiter = rateLimit({
+    ...extractLimit,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false,
+    keyGenerator: (req) => `extract:${req.user.id}`,
+    handler: (req, res, next) => next(new HttpError(429, 'Too many PDFs read in a short time. Please wait a few minutes, or enter the details by hand.')),
+  });
+
+  // Read a PO PDF to pre-fill the form. Saves nothing and submits nothing:
+  // the creator reviews the details and saves/submits as usual.
+  router.post('/extract', requireCreator, extractLimiter, uploadPdf, async (req, res) => {
+    const pdf = await readPdf(req, { required: true, missingMessage: 'Choose a PDF to read.' });
+    const started = Date.now();
+    const result = await extractPo(pdf.buffer);
+    logger.info('PDF read for pre-fill', {
+      userId: req.user.id, status: result.status, reason: result.reason, ms: Date.now() - started,
+      lines: result.fields.line_items.length, missing: result.missing.length,
+    });
+
+    const duplicate = result.status === 'read' && await pos.poNumberExists(result.normalized_po_number);
+    const body = {
+      status: result.status,                 // 'read' | 'unreadable' | 'failed'
+      method: result.method,                 // decided here: 'text_layer' or 'manual'
+      message: result.message,
+      fields: result.fields,
+      missing: result.missing,
+      checks: result.checks,
+      duplicate_po_number: duplicate ? DUPLICATE_MESSAGE : null,
+      receipt: result.status === 'read'
+        ? signReceipt({ userId: req.user.id, buffer: pdf.buffer, method: result.method, extractedTotalPaise: result.extracted_total_paise })
+        : null,
+    };
+    // Busy is the one temporary failure: a 503 the browser shows as an error.
+    if (result.reason === 'busy') return res.status(503).json({ ...body, error: result.message });
+    res.json(body);
+  });
 
   // My POs (newest first). Approvers' queue of submitted POs comes later.
   router.get('/', async (req, res) => {
@@ -133,12 +210,13 @@ export function poRouter({ users, pos, storage }) {
   // refuses, the uploaded file is deleted again.
   router.post('/', requireCreator, uploadPdf, async (req, res) => {
     const { po, problems } = readPoInput(req);
-    const pdf = readPdf(req, { required: true });
+    const pdf = await readPdf(req, { required: true });
+    const extraction = extractionFor(req, pdf);
 
     const path = await uploadToStorage(storage, pdf.buffer);
     let id;
     try {
-      id = await pos.createDraft({ po, createdBy: req.user.id, pdf: { path, filename: pdf.filename, size: pdf.size } });
+      id = await pos.createDraft({ po, createdBy: req.user.id, pdf: { path, filename: pdf.filename, size: pdf.size }, extraction });
     } catch (err) {
       await removeQuietly(storage, path, 'PO draft was not saved');
       if (err instanceof DuplicatePoNumberError) {
@@ -170,14 +248,15 @@ export function poRouter({ users, pos, storage }) {
     if (!first.ok) throw new HttpError(first.status, first.error);
 
     const { po, problems } = readPoInput(req);
-    const pdf = readPdf(req, { required: false });
+    const pdf = await readPdf(req, { required: false });
+    const extraction = pdf ? extractionFor(req, pdf) : undefined;
     const newPath = pdf ? await uploadToStorage(storage, pdf.buffer) : null;
 
     let result;
     try {
       result = await pos.updateContents(
         req.params.id,
-        { po, pdf: pdf && { path: newPath, filename: pdf.filename, size: pdf.size } },
+        { po, pdf: pdf && { path: newPath, filename: pdf.filename, size: pdf.size }, extraction },
         (current) => {
           const d = canEdit(req.user, current);
           return d.ok ? null : d;

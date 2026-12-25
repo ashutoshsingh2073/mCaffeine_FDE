@@ -1,0 +1,662 @@
+[
+  {
+    "file": "01_clean_digital.pdf",
+    "pdf_kind": "digital",
+    "po_number": "PO-2026-101",
+    "po_date": "2026-11-15",
+    "vendor_name": "Sunrise Packaging Industries",
+    "line_items": [
+      {
+        "sku": "MC-001",
+        "description": "Body Wash 200ml",
+        "quantity": 400,
+        "unit_price_paise": 12000,
+        "line_total_paise": 4800000
+      },
+      {
+        "sku": "MC-014",
+        "description": "Coffee Face Scrub 100g",
+        "quantity": 250,
+        "unit_price_paise": 9500,
+        "line_total_paise": 2375000
+      },
+      {
+        "sku": "HY-203",
+        "description": "Sunscreen SPF50 50ml",
+        "quantity": 150,
+        "unit_price_paise": 18000,
+        "line_total_paise": 2700000
+      },
+      {
+        "sku": "HY-118",
+        "description": "Vitamin C Serum 30ml",
+        "quantity": 100,
+        "unit_price_paise": 21050,
+        "line_total_paise": 2105000
+      }
+    ],
+    "document_total_paise": 11980000,
+    "calculated_total_paise": 11980000,
+    "totals_match": true,
+    "extraction_method": "text_layer",
+    "expected_flags": [],
+    "can_submit_without_fixing": true,
+    "note": "Happy path. Upload the same file twice to test the digital duplicate case."
+  },
+  {
+    "file": "02_wrong_po_total.pdf",
+    "pdf_kind": "digital",
+    "po_number": "PO-2026-102",
+    "po_date": "2026-11-18",
+    "vendor_name": "Deccan Glass Works",
+    "line_items": [
+      {
+        "sku": "PK-310",
+        "description": "Amber Glass Bottle 100ml",
+        "quantity": 2000,
+        "unit_price_paise": 2250,
+        "line_total_paise": 4500000
+      },
+      {
+        "sku": "PK-322",
+        "description": "Flip Top Cap 24mm Black",
+        "quantity": 5000,
+        "unit_price_paise": 480,
+        "line_total_paise": 2400000
+      },
+      {
+        "sku": "PK-405",
+        "description": "Printed Mono Carton 100ml",
+        "quantity": 4000,
+        "unit_price_paise": 650,
+        "line_total_paise": 2600000
+      }
+    ],
+    "document_total_paise": 9050000,
+    "calculated_total_paise": 9500000,
+    "totals_match": false,
+    "extraction_method": "text_layer",
+    "expected_flags": [
+      "po_total_mismatch"
+    ],
+    "can_submit_without_fixing": false,
+    "note": "Two digits of the total are swapped: lines add to 95,000 but 90,500 is printed."
+  },
+  {
+    "file": "03_duplicate_signed_scan.pdf",
+    "pdf_kind": "image",
+    "po_number": "PO-2026-101",
+    "po_date": "2026-11-15",
+    "vendor_name": "Sunrise Packaging Industries",
+    "line_items": [
+      {
+        "sku": "MC-001",
+        "description": "Body Wash 200ml",
+        "quantity": 400,
+        "unit_price_paise": 12000,
+        "line_total_paise": 4800000
+      },
+      {
+        "sku": "MC-014",
+        "description": "Coffee Face Scrub 100g",
+        "quantity": 250,
+        "unit_price_paise": 9500,
+        "line_total_paise": 2375000
+      },
+      {
+        "sku": "HY-203",
+        "description": "Sunscreen SPF50 50ml",
+        "quantity": 150,
+        "unit_price_paise": 18000,
+        "line_total_paise": 2700000
+      },
+      {
+        "sku": "HY-118",
+        "description": "Vitamin C Serum 30ml",
+        "quantity": 100,
+        "unit_price_paise": 21050,
+        "line_total_paise": 2105000
+      }
+    ],
+    "document_total_paise": 11980000,
+    "calculated_total_paise": 11980000,
+    "totals_match": true,
+    "extraction_method": "ocr or manual",
+    "expected_flags": [
+      "no_text_layer",
+      "duplicate_po_number"
+    ],
+    "can_submit_without_fixing": false,
+    "note": "Signed, scanned copy of 01. Upload 01 first. Number must be refused whether typed by hand or read by OCR."
+  },
+  {
+    "file": "04_wrong_line_total.pdf",
+    "pdf_kind": "digital",
+    "po_number": "PO-2026-104",
+    "po_date": "2026-11-21",
+    "vendor_name": "Nilgiri Botanicals LLP",
+    "line_items": [
+      {
+        "sku": "RM-011",
+        "description": "Arabica Coffee Extract 1kg",
+        "quantity": 40,
+        "unit_price_paise": 185000,
+        "line_total_paise": 7400000
+      },
+      {
+        "sku": "RM-027",
+        "description": "Shea Butter Refined 5kg",
+        "quantity": 25,
+        "unit_price_paise": 310000,
+        "line_total_paise": 7750000
+      },
+      {
+        "sku": "RM-033",
+        "description": "Niacinamide Powder 1kg",
+        "quantity": 12,
+        "unit_price_paise": 240000,
+        "line_total_paise": 8280000
+      },
+      {
+        "sku": "RM-040",
+        "description": "Aloe Vera Gel Base 10kg",
+        "quantity": 30,
+        "unit_price_paise": 145000,
+        "line_total_paise": 4350000
+      }
+    ],
+    "document_total_paise": 27780000,
+    "calculated_total_paise": 27780000,
+    "totals_match": true,
+    "extraction_method": "text_layer",
+    "expected_flags": [
+      "line_3_total_mismatch"
+    ],
+    "can_submit_without_fixing": false,
+    "note": "12 x 2,400 is 28,800 but 82,800 is printed. The PO total agrees with the wrong line, so only the line check catches it."
+  },
+  {
+    "file": "05_different_layout_wrapped_text.pdf",
+    "pdf_kind": "digital",
+    "po_number": "PO-2026-105",
+    "po_date": "2026-12-03",
+    "vendor_name": "Mehta & Sons Packaging Pvt. Ltd.",
+    "line_items": [
+      {
+        "sku": "HY-501",
+        "description": "Daily Moisturiser with 5% Urea and Ceramides, 100ml pump pack",
+        "quantity": 600,
+        "unit_price_paise": 14550,
+        "line_total_paise": 8730000
+      },
+      {
+        "sku": "MC-077",
+        "description": "Travel Kit Pouch 20 x 15 cm, zip lock, set of 3",
+        "quantity": 75,
+        "unit_price_paise": 3333,
+        "line_total_paise": 250000
+      },
+      {
+        "sku": "MC-090",
+        "description": "Lip Balm SPF20 4.5g",
+        "quantity": 1200,
+        "unit_price_paise": 3875,
+        "line_total_paise": 4650000
+      },
+      {
+        "sku": "PK-612",
+        "description": "Corrugated Shipper Box 5 Ply, holds 24 units, printed 2 colour",
+        "quantity": 3000,
+        "unit_price_paise": 1240,
+        "line_total_paise": 3720000
+      }
+    ],
+    "document_total_paise": 17350000,
+    "calculated_total_paise": 17350000,
+    "totals_match": true,
+    "extraction_method": "text_layer",
+    "expected_flags": [],
+    "can_submit_without_fixing": true,
+    "note": "Labels differ (P.O. #, Supplier, Grand Total), two dates (use Order Date), Rs. amounts, wrapped descriptions with numbers in them. Line 2 is rounded: 2,499.75 printed as 2,500.00 must PASS the Rs. 1 rule."
+  },
+  {
+    "file": "06_three_pages_40_items.pdf",
+    "pdf_kind": "digital",
+    "po_number": "PO-2026-106",
+    "po_date": "2026-12-05",
+    "vendor_name": "Coastal Personal Care Manufacturing",
+    "line_items": [
+      {
+        "sku": "FG-600",
+        "description": "Body Lotion 50ml",
+        "quantity": 1200,
+        "unit_price_paise": 12200,
+        "line_total_paise": 14640000
+      },
+      {
+        "sku": "FG-601",
+        "description": "Face Wash 50ml",
+        "quantity": 2500,
+        "unit_price_paise": 37825,
+        "line_total_paise": 94562500
+      },
+      {
+        "sku": "FG-602",
+        "description": "Hair Oil 50ml",
+        "quantity": 500,
+        "unit_price_paise": 8200,
+        "line_total_paise": 4100000
+      },
+      {
+        "sku": "FG-603",
+        "description": "Shampoo 50ml",
+        "quantity": 12500,
+        "unit_price_paise": 9300,
+        "line_total_paise": 116250000
+      },
+      {
+        "sku": "FG-604",
+        "description": "Conditioner 50ml",
+        "quantity": 1200,
+        "unit_price_paise": 34325,
+        "line_total_paise": 41190000
+      },
+      {
+        "sku": "FG-605",
+        "description": "Body Scrub 50ml",
+        "quantity": 500,
+        "unit_price_paise": 30475,
+        "line_total_paise": 15237500
+      },
+      {
+        "sku": "FG-606",
+        "description": "Eye Cream 50ml",
+        "quantity": 750,
+        "unit_price_paise": 6400,
+        "line_total_paise": 4800000
+      },
+      {
+        "sku": "FG-607",
+        "description": "Face Mask 50ml",
+        "quantity": 1235,
+        "unit_price_paise": 12345,
+        "line_total_paise": 15246075
+      },
+      {
+        "sku": "FG-608",
+        "description": "Toner 50ml",
+        "quantity": 2500,
+        "unit_price_paise": 8075,
+        "line_total_paise": 20187500
+      },
+      {
+        "sku": "FG-609",
+        "description": "Hand Cream 50ml",
+        "quantity": 750,
+        "unit_price_paise": 9125,
+        "line_total_paise": 6843750
+      },
+      {
+        "sku": "FG-610",
+        "description": "Body Lotion 100ml",
+        "quantity": 12500,
+        "unit_price_paise": 26225,
+        "line_total_paise": 327812500
+      },
+      {
+        "sku": "FG-611",
+        "description": "Face Wash 100ml",
+        "quantity": 500,
+        "unit_price_paise": 33450,
+        "line_total_paise": 16725000
+      },
+      {
+        "sku": "FG-612",
+        "description": "Hair Oil 100ml",
+        "quantity": 500,
+        "unit_price_paise": 15925,
+        "line_total_paise": 7962500
+      },
+      {
+        "sku": "FG-613",
+        "description": "Shampoo 100ml",
+        "quantity": 12500,
+        "unit_price_paise": 7650,
+        "line_total_paise": 95625000
+      },
+      {
+        "sku": "FG-614",
+        "description": "Conditioner 100ml",
+        "quantity": 12500,
+        "unit_price_paise": 34475,
+        "line_total_paise": 430937500
+      },
+      {
+        "sku": "FG-615",
+        "description": "Body Scrub 100ml",
+        "quantity": 2500,
+        "unit_price_paise": 7025,
+        "line_total_paise": 17562500
+      },
+      {
+        "sku": "FG-616",
+        "description": "Eye Cream 100ml",
+        "quantity": 750,
+        "unit_price_paise": 6875,
+        "line_total_paise": 5156250
+      },
+      {
+        "sku": "FG-617",
+        "description": "Face Mask 100ml",
+        "quantity": 12500,
+        "unit_price_paise": 11300,
+        "line_total_paise": 141250000
+      },
+      {
+        "sku": "FG-618",
+        "description": "Toner 100ml",
+        "quantity": 1200,
+        "unit_price_paise": 25950,
+        "line_total_paise": 31140000
+      },
+      {
+        "sku": "FG-619",
+        "description": "Hand Cream 100ml",
+        "quantity": 750,
+        "unit_price_paise": 32175,
+        "line_total_paise": 24131250
+      },
+      {
+        "sku": "FG-620",
+        "description": "Body Lotion 150ml",
+        "quantity": 500,
+        "unit_price_paise": 33725,
+        "line_total_paise": 16862500
+      },
+      {
+        "sku": "FG-621",
+        "description": "Face Wash 150ml",
+        "quantity": 1200,
+        "unit_price_paise": 33175,
+        "line_total_paise": 39810000
+      },
+      {
+        "sku": "FG-622",
+        "description": "Hair Oil 150ml",
+        "quantity": 750,
+        "unit_price_paise": 9775,
+        "line_total_paise": 7331250
+      },
+      {
+        "sku": "FG-623",
+        "description": "Shampoo 150ml",
+        "quantity": 12500,
+        "unit_price_paise": 33725,
+        "line_total_paise": 421562500
+      },
+      {
+        "sku": "FG-624",
+        "description": "Conditioner 150ml",
+        "quantity": 750,
+        "unit_price_paise": 23550,
+        "line_total_paise": 17662500
+      },
+      {
+        "sku": "FG-625",
+        "description": "Body Scrub 150ml",
+        "quantity": 500,
+        "unit_price_paise": 32525,
+        "line_total_paise": 16262500
+      },
+      {
+        "sku": "FG-626",
+        "description": "Eye Cream 150ml",
+        "quantity": 500,
+        "unit_price_paise": 33375,
+        "line_total_paise": 16687500
+      },
+      {
+        "sku": "FG-627",
+        "description": "Face Mask 150ml",
+        "quantity": 500,
+        "unit_price_paise": 36175,
+        "line_total_paise": 18087500
+      },
+      {
+        "sku": "FG-628",
+        "description": "Toner 150ml",
+        "quantity": 750,
+        "unit_price_paise": 29900,
+        "line_total_paise": 22425000
+      },
+      {
+        "sku": "FG-629",
+        "description": "Hand Cream 150ml",
+        "quantity": 12500,
+        "unit_price_paise": 26375,
+        "line_total_paise": 329687500
+      },
+      {
+        "sku": "FG-630",
+        "description": "Body Lotion 200ml",
+        "quantity": 1200,
+        "unit_price_paise": 28325,
+        "line_total_paise": 33990000
+      },
+      {
+        "sku": "FG-631",
+        "description": "Face Wash 200ml",
+        "quantity": 12500,
+        "unit_price_paise": 27700,
+        "line_total_paise": 346250000
+      },
+      {
+        "sku": "FG-632",
+        "description": "Hair Oil 200ml",
+        "quantity": 1200,
+        "unit_price_paise": 19825,
+        "line_total_paise": 23790000
+      },
+      {
+        "sku": "FG-633",
+        "description": "Shampoo 200ml",
+        "quantity": 750,
+        "unit_price_paise": 13700,
+        "line_total_paise": 10275000
+      },
+      {
+        "sku": "FG-634",
+        "description": "Conditioner 200ml",
+        "quantity": 750,
+        "unit_price_paise": 8675,
+        "line_total_paise": 6506250
+      },
+      {
+        "sku": "FG-635",
+        "description": "Body Scrub 200ml",
+        "quantity": 12500,
+        "unit_price_paise": 19850,
+        "line_total_paise": 248125000
+      },
+      {
+        "sku": "FG-636",
+        "description": "Eye Cream 200ml",
+        "quantity": 12500,
+        "unit_price_paise": 29825,
+        "line_total_paise": 372812500
+      },
+      {
+        "sku": "FG-637",
+        "description": "Face Mask 200ml",
+        "quantity": 1200,
+        "unit_price_paise": 27475,
+        "line_total_paise": 32970000
+      },
+      {
+        "sku": "FG-638",
+        "description": "Toner 200ml",
+        "quantity": 1200,
+        "unit_price_paise": 35675,
+        "line_total_paise": 42810000
+      },
+      {
+        "sku": "FG-600",
+        "description": "Body Lotion 50ml",
+        "quantity": 300,
+        "unit_price_paise": 12200,
+        "line_total_paise": 3660000
+      }
+    ],
+    "document_total_paise": 3458927300,
+    "calculated_total_paise": 3458927325,
+    "totals_match": true,
+    "extraction_method": "text_layer",
+    "expected_flags": [],
+    "can_submit_without_fixing": true,
+    "note": "40 lines on 3 pages. Brought/Carried forward rows are NOT items. Date is 5 December, not 12 May. FG-600 appears twice on purpose (keep both). Total is rounded to the rupee and must PASS."
+  },
+  {
+    "file": "07_missing_and_invalid_fields.pdf",
+    "pdf_kind": "digital",
+    "po_number": "PO-2026-107",
+    "po_date": null,
+    "vendor_name": null,
+    "line_items": [
+      {
+        "sku": "MC-021",
+        "description": "Coffee Body Butter 200g",
+        "quantity": 300,
+        "unit_price_paise": 16500,
+        "line_total_paise": 4950000
+      },
+      {
+        "sku": "MC-034",
+        "description": "Green Tea Face Gel 100ml",
+        "quantity": 0,
+        "unit_price_paise": 14000,
+        "line_total_paise": 0
+      },
+      {
+        "sku": "HY-210",
+        "description": "Lip Serum 10ml",
+        "quantity": -50,
+        "unit_price_paise": 22000,
+        "line_total_paise": -1100000
+      }
+    ],
+    "document_total_paise": 3850000,
+    "calculated_total_paise": 3850000,
+    "totals_match": true,
+    "extraction_method": "text_layer",
+    "expected_flags": [
+      "po_date_missing",
+      "vendor_missing",
+      "line_2_quantity_not_positive",
+      "line_3_quantity_not_positive"
+    ],
+    "can_submit_without_fixing": false,
+    "note": "Date and vendor are blank, one quantity is 0 and one is -50. All the sums are right, so a maths-only check would wrongly pass it."
+  },
+  {
+    "file": "08_no_line_items.pdf",
+    "pdf_kind": "digital",
+    "po_number": "PO-2026-108",
+    "po_date": "2026-12-09",
+    "vendor_name": "Bluepeak Design Studio",
+    "line_items": [],
+    "document_total_paise": 37500000,
+    "calculated_total_paise": null,
+    "totals_match": null,
+    "extraction_method": "text_layer",
+    "expected_flags": [
+      "line_items_not_checked"
+    ],
+    "can_submit_without_fixing": false,
+    "note": "Must show \"Line items not checked\", never a silent pass. Decision: blocked until line items are added (write it in the README)."
+  },
+  {
+    "file": "09_faint_tilted_phone_photo.pdf",
+    "pdf_kind": "image",
+    "po_number": "PO-2026-109",
+    "po_date": "2026-12-12",
+    "vendor_name": "Himgiri Naturals",
+    "line_items": [
+      {
+        "sku": "RM-105",
+        "description": "Rose Water Concentrate 5L",
+        "quantity": 35,
+        "unit_price_paise": 86000,
+        "line_total_paise": 3010000
+      },
+      {
+        "sku": "RM-118",
+        "description": "Glycerine IP Grade 25kg",
+        "quantity": 20,
+        "unit_price_paise": 275000,
+        "line_total_paise": 5500000
+      },
+      {
+        "sku": "RM-131",
+        "description": "Kaolin Clay Fine 25kg",
+        "quantity": 18,
+        "unit_price_paise": 132500,
+        "line_total_paise": 2385000
+      },
+      {
+        "sku": "RM-150",
+        "description": "Tea Tree Oil 1kg",
+        "quantity": 8,
+        "unit_price_paise": 268000,
+        "line_total_paise": 2144000
+      }
+    ],
+    "document_total_paise": 13039000,
+    "calculated_total_paise": 13039000,
+    "totals_match": true,
+    "extraction_method": "ocr or manual",
+    "expected_flags": [
+      "no_text_layer"
+    ],
+    "can_submit_without_fixing": null,
+    "note": "All numbers on the paper are correct, so any maths error after OCR is an OCR mistake. Filling the form by hand should pass."
+  },
+  {
+    "file": "10_garbled_text_layer.pdf",
+    "pdf_kind": "garbled",
+    "po_number": "PO-2026-110",
+    "po_date": "2026-12-14",
+    "vendor_name": "Vardhman Cosmetics Pvt. Ltd.",
+    "line_items": [
+      {
+        "sku": "HY-330",
+        "description": "Hydrating Mist 100ml",
+        "quantity": 450,
+        "unit_price_paise": 11500,
+        "line_total_paise": 5175000
+      },
+      {
+        "sku": "HY-342",
+        "description": "Peptide Night Cream 50g",
+        "quantity": 220,
+        "unit_price_paise": 24500,
+        "line_total_paise": 5390000
+      },
+      {
+        "sku": "MC-205",
+        "description": "Coffee Hair Mask 200g",
+        "quantity": 380,
+        "unit_price_paise": 17500,
+        "line_total_paise": 6650000
+      }
+    ],
+    "document_total_paise": 17215000,
+    "calculated_total_paise": 17215000,
+    "totals_match": true,
+    "extraction_method": "ocr or manual",
+    "expected_flags": [
+      "text_layer_unreadable"
+    ],
+    "can_submit_without_fixing": null,
+    "note": "Looks perfect on screen, but copied text is nonsense. Do not fill the form with it. Use OCR or typing by hand."
+  }
+]

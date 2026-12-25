@@ -53,7 +53,7 @@ export const validPo = (over = {}) => ({
   ...over,
 });
 
-export async function setup({ rateLimit, frontendDist } = {}) {
+export async function setup({ rateLimit, frontendDist, extractLimit } = {}) {
   assertLocal(ADMIN_URL);
   const dbName = `po_test_${crypto.randomBytes(5).toString('hex')}`;
   const admin = new pg.Client({ connectionString: ADMIN_URL });
@@ -86,6 +86,7 @@ export async function setup({ rateLimit, frontendDist } = {}) {
     storage,
     frontendDist: frontendDist ?? '/nonexistent',
     rateLimit,
+    extractLimit,
   });
 
   // Log every user in through the real login endpoint.

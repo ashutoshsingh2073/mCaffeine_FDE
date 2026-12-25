@@ -1,4 +1,4 @@
-import { formatDate, formatINR, formatDateTime, ACTION_LABELS } from '../format.js'
+import { formatDate, formatINR, formatDateTime, ACTION_LABELS, METHOD_LABELS } from '../format.js'
 
 const who = (u) => (u.full_name ? `${u.full_name} (${u.username})` : u.username)
 
@@ -29,10 +29,25 @@ export function PoDetails({ po }) {
         <dt>PO number</dt><dd>{po.po_number}</dd>
         <dt>PO date</dt><dd>{formatDate(po.po_date) || <span className="muted">—</span>}</dd>
         <dt>Vendor</dt><dd>{po.vendor_name || <span className="muted">—</span>}</dd>
-        <dt>PO total</dt><dd className="strong">{po.total_paise !== null ? formatINR(po.total_paise) : <span className="muted">—</span>}</dd>
+        <dt>PO total</dt>
+        <dd className="strong">
+          {po.total_paise !== null ? formatINR(po.total_paise) : <span className="muted">—</span>}
+          {po.total_changed_from_pdf && <span className="small changed-tag"> entered by the creator</span>}
+        </dd>
+        {po.total_changed_from_pdf && (
+          <>
+            <dt>Total read from PDF</dt>
+            <dd>
+              <span className="pdf-total">{formatINR(po.extracted_total_paise)}</span>
+              <p className="small notice changed-notice">
+                The creator changed the total that was read from the PDF. Compare both with the original PDF before deciding.
+              </p>
+            </dd>
+          </>
+        )}
         <dt>Created by</dt><dd>{who(po.created_by)}</dd>
         {po.submitted_at && (<><dt>Last submitted</dt><dd>{formatDateTime(po.submitted_at)}</dd></>)}
-        <dt>Entry method</dt><dd>{po.extraction_method === 'manual' ? 'Entered manually' : po.extraction_method}</dd>
+        <dt>Entry method</dt><dd>{METHOD_LABELS[po.extraction_method] ?? po.extraction_method}</dd>
         <dt>Original PDF</dt><dd>{po.pdf.filename}</dd>
       </dl>
     </div>

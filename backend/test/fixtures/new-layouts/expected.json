@@ -1,0 +1,298 @@
+[
+  {
+    "file": "A_boxed_grid_header_and_table.pdf",
+    "po_number": "PEP/PO/2027/0417",
+    "po_date": "2027-01-07",
+    "vendor_name": "Kaveri Agro Foods Pvt Ltd",
+    "document_total_paise": 10041250,
+    "line_items": [
+      {
+        "sku": "KA-501",
+        "description": "Filter Coffee Powder 500g Pouch",
+        "quantity": 120,
+        "unit_price_paise": 21000,
+        "line_total_paise": 2520000
+      },
+      {
+        "sku": "KA-517",
+        "description": "Jaggery Cubes Organic 1kg carton of 12 packs",
+        "quantity": 40,
+        "unit_price_paise": 115000,
+        "line_total_paise": 4600000
+      },
+      {
+        "sku": "KA-530",
+        "description": "Cold Pressed Coconut Oil 1L",
+        "quantity": 75,
+        "unit_price_paise": 38950,
+        "line_total_paise": 2921250
+      }
+    ],
+    "note": "Boxed header grid and table; Sr., HSN and UOM columns; Delivery Date beside the PO number; Grand Total row inside the table box.",
+    "expected_flags": [],
+    "can_submit_without_fixing": true,
+    "extraction_method": "text_layer"
+  },
+  {
+    "file": "B_right_info_block_description_first.pdf",
+    "po_number": "PB-26-7781",
+    "po_date": "2027-02-02",
+    "vendor_name": "Shree Ganesh Traders",
+    "document_total_paise": 20325000,
+    "line_items": [
+      {
+        "sku": "SG-1001",
+        "description": "Rose Water Toner 100ml",
+        "quantity": 1200,
+        "unit_price_paise": 8500,
+        "line_total_paise": 10200000
+      },
+      {
+        "sku": "SG-1007",
+        "description": "Aloe Vera Gel 150g",
+        "quantity": 800,
+        "unit_price_paise": 6450,
+        "line_total_paise": 5160000
+      },
+      {
+        "sku": "SG-1012",
+        "description": "Kumkumadi Face Oil 30ml",
+        "quantity": 150,
+        "unit_price_paise": 24500,
+        "line_total_paise": 3675000
+      },
+      {
+        "sku": "SG-1020",
+        "description": "Ubtan Face Pack 100g",
+        "quantity": 100,
+        "unit_price_paise": 12900,
+        "line_total_paise": 1290000
+      }
+    ],
+    "note": "Right-aligned labels with a separate colon; PO Ref. No. / Dated / Vendor Details; description first, price before quantity; Amount Payable.",
+    "expected_flags": [],
+    "can_submit_without_fixing": true,
+    "extraction_method": "text_layer"
+  },
+  {
+    "file": "C_landscape_two_pages_mrp_column.pdf",
+    "po_number": "PEP-PO-55120",
+    "po_date": "2027-01-12",
+    "vendor_name": "Himalaya Wellness Co.",
+    "document_total_paise": 84843750,
+    "line_items": [
+      {
+        "sku": "HW-3001",
+        "description": "Neem Face Wash 100ml",
+        "quantity": 60,
+        "unit_price_paise": 4500,
+        "line_total_paise": 270000
+      },
+      {
+        "sku": "HW-3002",
+        "description": "Tulsi Hand Wash 200ml",
+        "quantity": 75,
+        "unit_price_paise": 5875,
+        "line_total_paise": 440625
+      },
+      {
+        "sku": "HW-3003",
+        "description": "Herbal Shampoo 75g",
+        "quantity": 90,
+        "unit_price_paise": 7250,
+        "line_total_paise": 652500
+      },
+      {
+        "sku": "HW-3004",
+        "description": "Lemon Body Wash 50g",
+        "quantity": 105,
+        "unit_price_paise": 8625,
+        "line_total_paise": 905625
+      },
+      {
+        "sku": "HW-3005",
+        "description": "Sandal Soap 100ml",
+        "quantity": 120,
+        "unit_price_paise": 10000,
+        "line_total_paise": 1200000
+      },
+      {
+        "sku": "HW-3006",
+        "description": "Aloe Face Gel 200ml",
+        "quantity": 135,
+        "unit_price_paise": 11375,
+        "line_total_paise": 1535625
+      },
+      {
+        "sku": "HW-3007",
+        "description": "Hair Oil Amla 75g",
+        "quantity": 150,
+        "unit_price_paise": 12750,
+        "line_total_paise": 1912500
+      },
+      {
+        "sku": "HW-3008",
+        "description": "Lip Balm Kokum 50g",
+        "quantity": 165,
+        "unit_price_paise": 14125,
+        "line_total_paise": 2330625
+      },
+      {
+        "sku": "HW-3009",
+        "description": "Foot Cream 100ml",
+        "quantity": 180,
+        "unit_price_paise": 15500,
+        "line_total_paise": 2790000
+      },
+      {
+        "sku": "HW-3010",
+        "description": "Baby Lotion 200ml",
+        "quantity": 195,
+        "unit_price_paise": 16875,
+        "line_total_paise": 3290625
+      },
+      {
+        "sku": "HW-3011",
+        "description": "Neem Face Wash 75g",
+        "quantity": 210,
+        "unit_price_paise": 18250,
+        "line_total_paise": 3832500
+      },
+      {
+        "sku": "HW-3012",
+        "description": "Tulsi Hand Wash 50g",
+        "quantity": 225,
+        "unit_price_paise": 19625,
+        "line_total_paise": 4415625
+      },
+      {
+        "sku": "HW-3013",
+        "description": "Herbal Shampoo 100ml",
+        "quantity": 240,
+        "unit_price_paise": 21000,
+        "line_total_paise": 5040000
+      },
+      {
+        "sku": "HW-3014",
+        "description": "Lemon Body Wash 200ml",
+        "quantity": 255,
+        "unit_price_paise": 22375,
+        "line_total_paise": 5705625
+      },
+      {
+        "sku": "HW-3015",
+        "description": "Sandal Soap 75g",
+        "quantity": 270,
+        "unit_price_paise": 23750,
+        "line_total_paise": 6412500
+      },
+      {
+        "sku": "HW-3016",
+        "description": "Aloe Face Gel 50g",
+        "quantity": 285,
+        "unit_price_paise": 25125,
+        "line_total_paise": 7160625
+      },
+      {
+        "sku": "HW-3017",
+        "description": "Hair Oil Amla 100ml",
+        "quantity": 300,
+        "unit_price_paise": 26500,
+        "line_total_paise": 7950000
+      },
+      {
+        "sku": "HW-3018",
+        "description": "Lip Balm Kokum 200ml",
+        "quantity": 315,
+        "unit_price_paise": 27875,
+        "line_total_paise": 8780625
+      },
+      {
+        "sku": "HW-3019",
+        "description": "Foot Cream 75g",
+        "quantity": 330,
+        "unit_price_paise": 29250,
+        "line_total_paise": 9652500
+      },
+      {
+        "sku": "HW-3020",
+        "description": "Baby Lotion 50g",
+        "quantity": 345,
+        "unit_price_paise": 30625,
+        "line_total_paise": 10565625
+      }
+    ],
+    "note": "Landscape, 2 pages, S.No, MRP column beside Unit Cost, Pack Size, Page Total rows (not items), Total c/f and b/f, Order Total.",
+    "expected_flags": [],
+    "can_submit_without_fixing": true,
+    "extraction_method": "text_layer"
+  },
+  {
+    "file": "D_label_above_value_boxes_kg_quantities.pdf",
+    "po_number": "SVF/2027/119",
+    "po_date": "2027-01-19",
+    "vendor_name": "Sahyadri Valley Farms",
+    "document_total_paise": 4395000,
+    "line_items": [
+      {
+        "sku": "SV-12",
+        "description": "Alphonso Mango Pulp",
+        "quantity": 12.5,
+        "unit_price_paise": 64000,
+        "line_total_paise": 800000
+      },
+      {
+        "sku": "SV-31",
+        "description": "Sun-dried Tomato Flakes",
+        "quantity": 250,
+        "unit_price_paise": 9200,
+        "line_total_paise": 2300000
+      },
+      {
+        "sku": "SV-40",
+        "description": "Kokum Extract Concentrate",
+        "quantity": 8.75,
+        "unit_price_paise": 148000,
+        "line_total_paise": 1295000
+      }
+    ],
+    "note": "Labels above values in boxes (Order No., Date of Order, Seller); kg quantities with 3 decimals; Rate/kg; Total Value row; amount in words.",
+    "expected_flags": [],
+    "can_submit_without_fixing": true,
+    "extraction_method": "text_layer"
+  },
+  {
+    "file": "E_typewriter_single_text_lines.pdf",
+    "po_number": "CRN/0091",
+    "po_date": "2027-02-23",
+    "vendor_name": "Coastline Packaging LLP",
+    "document_total_paise": 8905000,
+    "line_items": [
+      {
+        "sku": "PK-77",
+        "description": "Kraft Shipper Box 12x8x6",
+        "quantity": 1000,
+        "unit_price_paise": 1840,
+        "line_total_paise": 1840000
+      },
+      {
+        "sku": "PK-81",
+        "description": "Bubble Wrap Roll 1m x 50m",
+        "quantity": 40,
+        "unit_price_paise": 112500,
+        "line_total_paise": 4500000
+      },
+      {
+        "sku": "PK-90",
+        "description": "BOPP Tape 48mm Printed",
+        "quantity": 600,
+        "unit_price_paise": 4275,
+        "line_total_paise": 2565000
+      }
+    ],
+    "note": "Each line is one piece of text padded with spaces (Courier); Line / Material Code / Material Description / UoM columns; Grand Total.",
+    "expected_flags": [],
+    "can_submit_without_fixing": true,
+    "extraction_method": "text_layer"
+  }
+]
