@@ -162,3 +162,10 @@ input.missing { background: #fff8c5; border-color: #d4a72c; }
 .changed-notice { margin: 0.35rem 0 0; }
 fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 fieldset.plain:disabled { opacity: 0.6; }
+
+/* OCR (scanned PDFs): values to check closely, and the scanning notice */
+input.review { border-color: #d97706; background: #fff7ed; box-shadow: 0 0 0 1px #d97706 inset; }
+.field-review { color: #9a3412; font-size: 0.85rem; margin: 0.25rem 0 0; }
+.cell-review { display: block; color: #9a3412; font-size: 0.75rem; margin-top: 0.15rem; }
+.reading-pdf.scanning { display: flex; flex-direction: column; gap: 0.25rem; }
+.scan-notice { border-color: #d97706; background: #fff7ed; }

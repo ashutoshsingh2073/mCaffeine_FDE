@@ -16,10 +16,26 @@ import { ExtractionError, LIMITS } from './errors.js';
 let active = 0;
 const waiting = []; // FIFO of { grant, timer }
 
+// OCR of scans runs in the background (ocr/jobs.js). While a digital PDF is
+// being read, the OCR process is paused, so only one PDF is ever processed
+// at a time and the quick read isn't slowed down by the slow one.
+const readingListeners = new Set();
+export function onTextReading(fn) {
+  readingListeners.add(fn);
+  return () => readingListeners.delete(fn);
+}
+function setReading(isReading) {
+  for (const fn of readingListeners) {
+    try { fn(isReading); } catch { /* a listener must never break reading */ }
+  }
+}
+export const isTextReading = () => active > 0;
+
 // Waits for a free reading slot. Resolves when it's this PDF's turn.
 function acquireSlot() {
   if (active < LIMITS.maxConcurrent && waiting.length === 0) {
     active++;
+    if (active === 1) setReading(true);
     return Promise.resolve();
   }
   if (waiting.length >= LIMITS.maxQueued) return Promise.reject(new ExtractionError('busy', 'queue full'));
@@ -39,6 +55,7 @@ function releaseSlot() {
   active--;
   const next = waiting.shift();
   if (next) next.grant();
+  else if (active === 0) setReading(false);
 }
 
 // For tests and logs.

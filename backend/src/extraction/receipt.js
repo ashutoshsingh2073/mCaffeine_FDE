@@ -24,10 +24,11 @@ function key() {
 
 export const sha256 = (buffer) => crypto.createHash('sha256').update(buffer).digest('hex');
 
-export function signReceipt({ userId, buffer, method, extractedTotalPaise }) {
+// `sha` may be given instead of `buffer` (OCR jobs drop the PDF bytes early).
+export function signReceipt({ userId, buffer, sha, method, extractedTotalPaise }) {
   const body = Buffer.from(JSON.stringify({
     v: VERSION,
-    sha: sha256(buffer),
+    sha: sha ?? sha256(buffer),
     uid: userId,
     m: method,
     t: extractedTotalPaise ?? null,

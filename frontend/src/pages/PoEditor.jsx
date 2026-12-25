@@ -13,20 +13,44 @@ const emptyLine = () => ({ key: ++rowKey, sku: '', description: '', quantity: ''
 const emptyForm = () => ({ po_number: '', po_date: '', vendor_name: '', total: '', line_items: [emptyLine()] })
 
 const LINE_FIELDS = ['sku', 'description', 'quantity', 'unit_price', 'line_total']
+const HEADER_FIELDS = ['po_number', 'po_date', 'vendor_name', 'total']
+const POLL_MS = 2000
+export const SCAN_MESSAGE = 'Reading the scanned PDF, this can take a minute'
+export const SCAN_READ_MESSAGE = 'This was read from a scan. Please check every value.'
+
+// Why a value read by OCR is highlighted (reasons come from the server).
+const REVIEW_TEXT = {
+  low_confidence: 'The scan is unclear here. Check it against the PDF.',
+  confusable_characters: 'May contain look-alike characters (0/O, 1/l, 5/S, 8/B). Check it against the PDF.',
+  unexpected_characters: 'Has characters a number can’t have (often a ₹ sign read wrongly). Check it against the PDF.',
+}
+const reviewText = (reasons) => reasons.map((r) => REVIEW_TEXT[r]).filter(Boolean)[0] ?? 'Check this against the PDF.'
+const isBlankLine = (l) => LINE_FIELDS.every((f) => !String(l[f] ?? '').trim())
 
 // Details read from a PDF -> editable strings, exactly as printed. Each line
-// remembers which of its values were not found, so they can be highlighted.
-function formFromRead(fields) {
+// remembers which of its values were not found, and (for scans) which must be
+// checked closely, so they can be highlighted.
+function linesFromRead(fields, review) {
+  return fields.line_items.map((l, i) => ({
+    key: ++rowKey,
+    ...Object.fromEntries(LINE_FIELDS.map((f) => [f, l[f] ?? ''])),
+    missing: LINE_FIELDS.filter((f) => !l[f]),
+    review: review?.line_items?.[i] ?? {},
+  }))
+}
+function formFromRead(fields, review) {
   return {
     po_number: fields.po_number,
     po_date: fields.po_date,
     vendor_name: fields.vendor_name,
     total: fields.total,
-    line_items: fields.line_items.length
-      ? fields.line_items.map((l) => ({ key: ++rowKey, ...Object.fromEntries(LINE_FIELDS.map((f) => [f, l[f] ?? ''])), missing: LINE_FIELDS.filter((f) => !l[f]) }))
-      : [emptyLine()],
+    line_items: fields.line_items.length ? linesFromRead(fields, review) : [emptyLine()],
   }
 }
+const headerReview = (review) => Object.fromEntries(HEADER_FIELDS.filter((f) => review?.[f]?.length).map((f) => [f, review[f]]))
+const reviewCount = (review) => Object.keys(headerReview(review)).length
+  + (review?.line_items ?? []).reduce((n, l) => n + Object.keys(l).length, 0)
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 // Server PO -> editable strings
 function formFromPo(po) {
@@ -85,7 +109,31 @@ export function PoEditor({ initialPo, onChanged, flash = '' }) {
   const [receipt, setReceipt] = useState(null)       // { file, value } for the file that was read
   const [readTotal, setReadTotal] = useState(null)   // total exactly as read (to spot later changes)
   const [dupWarning, setDupWarning] = useState(null)
+  const [review, setReview] = useState({})           // header fields to check closely (scans): { field: [reasons] }
+  const [scanResult, setScanResult] = useState(null) // a scan's result kept aside because the creator had typed
   const userEdited = useRef(false)                   // has the creator typed anything?
+  const edits = useRef(0)                            // counts every change, to spot typing during a scan
+  // Scans are read in the background (OCR). Each read gets a token: when the
+  // creator picks another file or leaves, the old read is stopped and ignored.
+  const readToken = useRef(0)
+  const scanJob = useRef(null)                       // id of the OCR job on the server
+  const stopScan = () => {
+    readToken.current++
+    const id = scanJob.current
+    scanJob.current = null
+    if (id) api(`/api/pos/extract/${id}`, { method: 'DELETE' }).catch(() => {})
+  }
+  // Leaving the page cancels a running scan: moving elsewhere in the app
+  // (unmount), or closing / reloading the tab (pagehide; keepalive lets the
+  // request finish after the page is gone).
+  useEffect(() => {
+    const onHide = () => {
+      const id = scanJob.current
+      if (id) fetch(`/api/pos/extract/${id}`, { method: 'DELETE', credentials: 'same-origin', keepalive: true }).catch(() => {})
+    }
+    window.addEventListener('pagehide', onHide)
+    return () => { window.removeEventListener('pagehide', onHide); stopScan() }
+  }, [])
   const pdfUrl = useMemo(() => (file ? URL.createObjectURL(file) : null), [file])
   useEffect(() => () => { if (pdfUrl) URL.revokeObjectURL(pdfUrl) }, [pdfUrl])
 
@@ -109,15 +157,18 @@ export function PoEditor({ initialPo, onChanged, flash = '' }) {
     setTouched(true)
     setNotice('')
     userEdited.current = true
+    edits.current++
   }
   function update(field, value) {
     setForm((f) => ({ ...f, [field]: value }))
     changed()
+    setReview((r) => (r[field] ? Object.fromEntries(Object.entries(r).filter(([k]) => k !== field)) : r))
     if (serverError?.field === field) setServerError(null)
     if (field === 'po_number') setDupWarning(null)
   }
   function updateLine(index, field, value) {
-    setForm((f) => ({ ...f, line_items: f.line_items.map((l, i) => (i === index ? { ...l, [field]: value } : l)) }))
+    // Editing a value means the creator has checked it: its highlight goes.
+    setForm((f) => ({ ...f, line_items: f.line_items.map((l, i) => (i === index ? { ...l, [field]: value, review: { ...l.review, [field]: undefined } } : l)) }))
     changed()
   }
   const addLine = () => { setForm((f) => ({ ...f, line_items: [...f.line_items, emptyLine()] })); changed() }
@@ -142,9 +193,12 @@ export function PoEditor({ initialPo, onChanged, flash = '' }) {
       setFile(null)
       return
     }
+    stopScan()
     setFile(f)
     setReceipt(null)
     setMissing(new Set())
+    setReview({})
+    setScanResult(null)
     setDupWarning(null)
     if (!f) { setReading(null); return }
     // A new PO with nothing typed yet is filled straight away. Otherwise ask
@@ -158,12 +212,42 @@ export function PoEditor({ initialPo, onChanged, flash = '' }) {
   function clearForm() {
     setForm(emptyForm())
     setMissing(new Set())
+    setReview({})
     setReceipt(null)
     setReadTotal(null)
     setDupWarning(null)
     setTouched(false)
     setSubmitBlocked(false)
     userEdited.current = false
+  }
+
+  // Asks the server to read a PDF. Digital PDFs answer at once; scans answer
+  // "OCR started" and are asked about every couple of seconds until done.
+  // Resolves with the final result, or null if this read was replaced or
+  // cancelled in the meantime.
+  async function extract(f, onProgress) {
+    const token = ++readToken.current
+    const body = new FormData()
+    body.append('pdf', f)
+    let d = await api('/api/pos/extract', { method: 'POST', body })
+    let networkErrors = 0
+    while (d.status === 'ocr_queued' || d.status === 'ocr_running') {
+      if (token !== readToken.current) return null
+      scanJob.current = d.job_id
+      onProgress?.(d)
+      await sleep(POLL_MS)
+      if (token !== readToken.current) return null
+      try {
+        d = await api(`/api/pos/extract/${d.job_id}`)
+        networkErrors = 0
+      } catch (err) {
+        if (err.status === 0 && ++networkErrors < 5) continue // a network blip: ask again
+        throw err
+      }
+    }
+    if (token !== readToken.current) return null
+    scanJob.current = null
+    return d
   }
 
   // The server refused the reading receipt (older than 8 hours, or not
@@ -173,10 +257,9 @@ export function PoEditor({ initialPo, onChanged, flash = '' }) {
     if (!file) return
     setServerError(null)
     setReading({ status: 'reading' })
-    const body = new FormData()
-    body.append('pdf', file)
     try {
-      const d = await api('/api/pos/extract', { method: 'POST', body })
+      const d = await extract(file, (p) => setReading({ status: 'scanning', progress: p, again: true }))
+      if (!d) return
       if (d.status === 'read') {
         setReceipt({ file, value: d.receipt })
         setReadTotal(d.fields.total)
@@ -189,29 +272,70 @@ export function PoEditor({ initialPo, onChanged, flash = '' }) {
     }
   }
 
+  // Puts a successful read into the form.
+  function applyRead(d, f) {
+    setForm(formFromRead(d.fields, d.review))
+    setMissing(new Set(d.missing.filter((m) => !m.startsWith('line_items'))))
+    setReview(headerReview(d.review))
+    setReceipt({ file: f, value: d.receipt })
+    setReadTotal(d.fields.total)
+    setDupWarning(d.duplicate_po_number)
+    setTouched(true) // show what the checks found in the values as read
+    setNotice('')
+    setScanResult(null)
+    setReading({ status: 'read', method: d.method, missingCount: d.missing.length, noLines: d.missing.includes('line_items'), reviewCount: reviewCount(d.review) })
+  }
+
+  // A scan finished after the creator had started typing: fill only the
+  // fields they left empty, never anything they entered.
+  function fillEmptyFromScan() {
+    const d = scanResult
+    if (!d || !file) return
+    const filled = []
+    setForm((f) => {
+      const next = { ...f }
+      for (const k of HEADER_FIELDS) if (!f[k].trim() && d.fields[k]) { next[k] = d.fields[k]; filled.push(k) }
+      if (f.line_items.every(isBlankLine) && d.fields.line_items.length) next.line_items = linesFromRead(d.fields, d.review)
+      return next
+    })
+    const r = headerReview(d.review)
+    setReview(Object.fromEntries(Object.entries(r).filter(([k]) => filled.includes(k))))
+    setMissing(new Set(d.missing.filter((m) => !m.startsWith('line_items') && filled.includes(m))))
+    if (filled.includes('po_number')) setDupWarning(d.duplicate_po_number)
+    setReceipt({ file, value: d.receipt })
+    setReadTotal(d.fields.total)
+    setTouched(true)
+    setScanResult(null)
+    setReading({ status: 'read', method: d.method, partial: true, missingCount: 0, noLines: false, reviewCount: reviewCount(d.review) })
+  }
+
   async function readPdf(f) {
+    const editsBefore = edits.current
+    const typedMeanwhile = () => edits.current !== editsBefore
     setReading({ status: 'reading' })
     setServerError(null)
     setDupWarning(null)
-    const body = new FormData()
-    body.append('pdf', f)
+    setScanResult(null)
     try {
-      const d = await api('/api/pos/extract', { method: 'POST', body })
+      const d = await extract(f, (p) => setReading({ status: 'scanning', progress: p }))
+      if (!d) return // replaced by another file, or the creator left
       if (d.status === 'read') {
-        setForm(formFromRead(d.fields))
-        setMissing(new Set(d.missing.filter((m) => !m.startsWith('line_items'))))
-        setReceipt({ file: f, value: d.receipt })
-        setReadTotal(d.fields.total)
-        setDupWarning(d.duplicate_po_number)
-        setTouched(true) // show what the checks found in the values as read
-        setNotice('')
-        setReading({ status: 'read', missingCount: d.missing.length, noLines: d.missing.includes('line_items') })
+        // Something typed while the scan was being read is never overwritten.
+        if (typedMeanwhile()) {
+          setScanResult(d)
+          setReading({ status: 'scan-kept' })
+        } else {
+          applyRead(d, f)
+        }
       } else {
-        clearForm()
+        // Nothing usable. Empty the form, unless the creator typed in it
+        // while a scan was being read: that is theirs and stays.
+        if (!typedMeanwhile()) clearForm()
         setReading({ status: d.status, message: d.message })
       }
     } catch (err) {
-      clearForm()
+      scanJob.current = null
+      if (!typedMeanwhile()) clearForm()
       if (err.status === 400 && err.field === 'pdf') {
         // Not usable at all (e.g. password-protected): it can't be saved either.
         setServerError({ field: 'pdf', message: err.message })
@@ -240,6 +364,9 @@ export function PoEditor({ initialPo, onChanged, flash = '' }) {
       setReceipt(null)
       setReading(null)
       setMissing(new Set())
+      setReview({})
+      setScanResult(null)
+      stopScan()
       if (fileInput.current) fileInput.current.value = ''
       return d.po
     } catch (err) {
@@ -292,14 +419,16 @@ export function PoEditor({ initialPo, onChanged, flash = '' }) {
   const field = (name, label, props = {}) => {
     const notFound = missing.has(name) && !form[name].trim()
     const issue = notFound ? null : issueFor(name)
+    const check = !notFound && review[name]?.length ? reviewText(review[name]) : null
     return (
       <div className="field">
         <label htmlFor={name}>{label}</label>
         <input id={name} value={form[name]} onChange={(e) => update(name, e.target.value)}
-          aria-invalid={!!issue || notFound} aria-describedby={issue || notFound ? `${name}-issue` : undefined}
-          className={notFound ? 'missing' : issue ? 'invalid' : ''} {...props} />
+          aria-invalid={!!issue || notFound} aria-describedby={issue || notFound || check ? `${name}-issue` : undefined}
+          className={notFound ? 'missing' : issue ? 'invalid' : check ? 'review' : ''} {...props} />
         {notFound && <p id={`${name}-issue`} className="field-missing">Not found in the PDF. Please fill this in.</p>}
         {issue && <p id={`${name}-issue`} className="field-issue">{issue}</p>}
+        {check && <p id={issue ? undefined : `${name}-issue`} className="field-review">{check}</p>}
       </div>
     )
   }
@@ -344,13 +473,40 @@ export function PoEditor({ initialPo, onChanged, flash = '' }) {
             {pdfError && <p className="field-issue">{pdfError}</p>}
           </div>
           {reading?.status === 'reading' && <p className="reading-pdf" role="status">Reading the PDF… this takes a few seconds.</p>}
+          {reading?.status === 'scanning' && (
+            <div className="reading-pdf scanning" role="status">
+              <strong>{SCAN_MESSAGE}</strong>
+              <span className="small">
+                {reading.progress?.status === 'ocr_queued' && reading.progress.waiting_for > 0
+                  ? ` Waiting for ${reading.progress.waiting_for} other scanned ${reading.progress.waiting_for === 1 ? 'PDF' : 'PDFs'} to finish first.`
+                  : reading.progress?.pages > 1 ? ` Page ${reading.progress.page} of ${reading.progress.pages}.` : ''}
+                {!reading.again && ' You can type the details yourself in the meantime: nothing you enter will be overwritten.'}
+              </span>
+            </div>
+          )}
+          {reading?.status === 'scan-kept' && scanResult && (
+            <div className="read-offer" role="status">
+              <p><strong>The scan has been read.</strong> You had already started typing, so nothing in the form was changed.</p>
+              <button type="button" className="secondary" onClick={fillEmptyFromScan}>Fill the empty fields from the scan</button>
+              <span className="small muted"> Only fields you left empty are filled. {SCAN_READ_MESSAGE}</span>
+            </div>
+          )}
           {reading?.status === 'offer' && file && (
             <div className="read-offer">
               <button type="button" className="secondary" onClick={() => readPdf(file)}>Fill the form from this PDF</button>
               <span className="small muted"> Replaces what is in the form below with the details read from the PDF.</span>
             </div>
           )}
-          {reading?.status === 'read' && (
+          {reading?.status === 'read' && reading.method === 'ocr' && (
+            <div className="read-notice scan-notice" role="status">
+              <strong>{SCAN_READ_MESSAGE}</strong>{' '}
+              {reading.partial ? 'Only the fields you had left empty were filled. ' : ''}
+              {reading.reviewCount > 0 && <>{reading.reviewCount} {reading.reviewCount === 1 ? 'value the scan was unsure of is' : 'values the scan was unsure of are'} highlighted in orange. </>}
+              {reading.missingCount > 0 && <>{reading.missingCount} {reading.missingCount === 1 ? 'value was' : 'values were'} not found and {reading.missingCount === 1 ? 'is' : 'are'} highlighted in yellow. </>}
+              Nothing is submitted until you click “{resubmit ? 'Save & resubmit' : 'Save & submit for approval'}”.
+            </div>
+          )}
+          {reading?.status === 'read' && reading.method !== 'ocr' && (
             <div className="read-notice" role="status">
               <strong>Details read from the PDF.</strong> Check every value against the PDF before saving: nothing
               is submitted until you click “{resubmit ? 'Save & resubmit' : 'Save & submit for approval'}”.
@@ -396,13 +552,16 @@ export function PoEditor({ initialPo, onChanged, flash = '' }) {
                 const cell = (name, props = {}) => {
                   const notFound = l.missing?.includes(name) && !l[name].trim()
                   const issue = notFound ? null : issueFor(`line_items[${i}].${name}`)
+                  const check = !notFound && l.review?.[name]?.length ? reviewText(l.review[name]) : null
                   return (
                     <td>
                       <input aria-label={`Line ${i + 1} ${name.replace('_', ' ')}`} value={l[name]}
-                        onChange={(e) => updateLine(i, name, e.target.value)} className={notFound ? 'missing' : issue ? 'invalid' : ''}
-                        aria-invalid={!!issue || notFound} {...props} />
+                        onChange={(e) => updateLine(i, name, e.target.value)}
+                        className={notFound ? 'missing' : issue ? 'invalid' : check ? 'review' : ''}
+                        aria-invalid={!!issue || notFound} title={check ?? undefined} {...props} />
                       {notFound && <span className="cell-missing">Not found in PDF</span>}
                       {issue && <span className="cell-issue">{issue.replace(/^Line \d+: /, '')}</span>}
+                      {check && !issue && <span className="cell-review">Check this</span>}
                     </td>
                   )
                 }

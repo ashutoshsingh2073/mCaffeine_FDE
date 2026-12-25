@@ -15,7 +15,10 @@
 //
 // Output: { readable, reason, fields: { po_number, po_date, vendor_name, total,
 //           line_items: [{ sku, description, quantity, unit_price, line_total }] },
-//           missing: ['po_date', 'line_items[1].quantity', ...] }
+//           missing: ['po_date', 'line_items[1].quantity', ...],
+//           confidence: null, or for OCR words (which carry `conf`) the lowest
+//             word confidence of every value: { po_number: 91, ...,
+//             line_items: [{ sku: 88, quantity: 96, ... }] } }
 
 // ---------------------------------------------------------------- lines
 
@@ -76,7 +79,11 @@ export function buildLines(words) {
     // that starts more than half a character-height away is a new cell
     // ("120" and "Nos" in neighbouring boxed cells), while words a normal
     // space apart (or one piece of text with single spaces) stay together.
-    const cellGap = 0.5 * line.h;
+    // OCR words have no "piece of text" to go by, and in a typewriter font a
+    // normal space is a whole character wide, so for them the gap also
+    // scales with the line's character width.
+    const charWidths = line.words.filter((w) => w.group === undefined && w.text.length >= 3).map((w) => (w.x1 - w.x0) / w.text.length);
+    const cellGap = Math.max(0.5 * line.h, charWidths.length >= 3 ? 1.5 * median(charWidths) : 0);
     line.pieces = [];
     let piece = null;
     for (const w of line.words) {
@@ -157,8 +164,25 @@ const PLAUSIBLE_BELOW = {
 
 const overlap = (a0, a1, b0, b1) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
 
+// The words of a phrase that make up its last `chars` characters (the value
+// after an inline label: "PO Number : PO-77" -> the words of "PO-77").
+function suffixWords(phrase, chars) {
+  const out = [];
+  let length = -1;
+  for (let i = phrase.words.length - 1; i >= 0 && length < chars; i--) {
+    out.unshift(phrase.words[i]);
+    length += phrase.words[i].text.length + 1;
+  }
+  return out;
+}
+
+const isSeparatorWord = (w) => /^[:\-–—]+$/.test(w.text);
+const valueOf = (text, words) => ({ text, words: words.filter((w) => !isSeparatorWord(w)) });
+const NONE = { text: '', words: [] };
+
+// Returns { text, words }: the value as printed and the words it came from.
 function valueFor(label, phrase, line, lines, lineIndex, excluded) {
-  if (label.value) return label.value;
+  if (label.value) return valueOf(label.value, suffixWords(phrase, label.value.length));
   // Right of the label, on the same line. After "Label :" that is the value
   // as printed. Without a separator the neighbour might be another heading
   // ("Order Date   Delivery Date"), so it must look like this field's value.
@@ -174,18 +198,18 @@ function valueFor(label, phrase, line, lines, lineIndex, excluded) {
     if (!rightText) { right = toRight[1]; rightText = right?.text ?? ''; }
   }
   if (colon) {
-    if (rightText && !isLabelText(rightText)) return rightText;
-    return ''; // "Label:" with nothing after it: blank on the document
+    if (rightText && !isLabelText(rightText)) return valueOf(rightText, right.words);
+    return NONE; // "Label:" with nothing after it: blank on the document
   }
   const below = phraseBelow(phrase, line, lines, lineIndex, excluded);
-  const belowValue = below && !isLabelText(below.text) && PLAUSIBLE_BELOW[label.field](below.text) ? below.text : '';
+  const belowValue = below && !isLabelText(below.text) && PLAUSIBLE_BELOW[label.field](below.text) ? valueOf(below.text, below.words) : NONE;
   if (right && !isLabelText(right.text) && PLAUSIBLE_BELOW[label.field](right.text)) {
     // A row of headings with their values underneath ("Seller   Delivery By"
     // over "Sahyadri Valley Farms   31 Jan 2027"): if this label has a value
     // below it and the neighbour also has something below it, the neighbour
     // is another heading, not this label's value.
-    if (belowValue && phraseBelow(right, line, lines, lineIndex, excluded)) return belowValue;
-    return right.text;
+    if (belowValue.text && phraseBelow(right, line, lines, lineIndex, excluded)) return belowValue;
+    return valueOf(right.text, right.words);
   }
   return belowValue; // label above its value (e.g. "P.O. #" with the number below)
 }
@@ -267,15 +291,24 @@ const RULE_RE = /^[\s\-_=~.*·•|]+$/; // a line drawn with characters ("-----"
 
 function readTable(lines) {
   const items = [];
+  const itemWords = []; // the words behind every cell, for confidence
   const tableLines = new Set();
   let columns = null;   // columns in use (carried over to the next page)
-  let ended = false;    // a total line closes the table for good
+  let ended = false;    // a total line closed the table...
+  let endLines = [];    // ...with these lines
 
   const pages = [...new Set(lines.map((l) => l.page))];
   for (const page of pages) {
-    if (ended) break;
     const pageLines = lines.filter((l) => l.page === page);
     let start = pageLines.findIndex((l) => headerColumns(l));
+    if (ended) {
+      // ...unless a later page repeats the table header: then that total was
+      // a page total or a carry-forward line ("Total c/f", even misread).
+      if (start < 0) break;
+      for (const l of endLines) tableLines.add(l);
+      ended = false;
+      endLines = [];
+    }
     if (start >= 0) {
       columns = headerColumns(pageLines[start]);
       tableLines.add(pageLines[start]);
@@ -288,9 +321,10 @@ function readTable(lines) {
 
     let current = null;      // the item being built
     let lastLine = null;     // the last line that belonged to the table
+    const itemsBefore = items.length;
     for (let i = start; i < pageLines.length; i++) {
       const line = pageLines[i];
-      if (lastLine && line.top - lastLine.bottom > 3.5 * line.h) break; // big gap: table region is over
+      if (lastLine && line.top - lastLine.bottom > 3.5 * Math.max(line.h, lastLine.h)) break; // big gap: table region is over
       if (headerColumns(line)) { columns = headerColumns(line); tableLines.add(line); lastLine = line; continue; }
       if (RULE_RE.test(line.text)) { tableLines.add(line); continue; }
       if (FORWARD_RE.test(line.text)) {
@@ -300,21 +334,33 @@ function readTable(lines) {
         continue;
       }
       if (TOTAL_LINE_RE.test(line.phrases[0]?.text ?? '') || line.phrases.some((p) => /^(?:sub\s*-?\s*total|grand\s+total)/i.test(p.text))) {
+        // On a continuation page, a total above this page's first item is the
+        // amount brought forward (even when "b/f" is misread), not the end.
+        if (itemsBefore > 0 && items.length === itemsBefore) {
+          tableLines.add(line);
+          lastLine = line;
+          continue;
+        }
         ended = true;
+        endLines.push(line);
         break;
       }
 
       const cells = {};
+      const cellWords = {};
       for (const p of line.pieces) {
         const kind = columnFor(p, columns);
         cells[kind] = cells[kind] ? `${cells[kind]} ${p.text}` : p.text;
+        (cellWords[kind] ??= []).push(...p.words);
       }
       delete cells.ignore;
       const numericCell = ['quantity', 'unit_price', 'line_total'].some((k) => /\d/.test(cells[k] ?? ''));
       const startsRow = !!cells.sku || numericCell || (cells.sr && /^\d+\.?$/.test(cells.sr));
       const onlyDescription = Object.keys(cells).length > 0 && Object.keys(cells).every((k) => k === 'description');
 
-      if (startsRow && !cells.sku && !cells.quantity && SUMMARY_RE.test(cells.description ?? line.text)) {
+      if (startsRow && Object.keys(cells).every((k) => k === 'sr')) {
+        continue; // a lone row number with nothing else (often a speck read by OCR): not an item
+      } else if (startsRow && !cells.sku && !cells.quantity && SUMMARY_RE.test(cells.description ?? line.text)) {
         // "Page Total", "Sub Total", "GST 18%"...: not an item, and nothing after it continues an item.
         current = null;
         tableLines.add(line);
@@ -328,11 +374,13 @@ function readTable(lines) {
           line_total: cells.line_total ?? '',
         };
         items.push(current);
+        itemWords.push(Object.fromEntries(LINE_FIELDS.map((f) => [f, cellWords[f] ?? []])));
         tableLines.add(line);
         lastLine = line;
       } else if (onlyDescription && current && line.top - lastLine.bottom <= 1.2 * line.h) {
         // A wrapped description: part of the item above, not a new item.
         current.description = current.description ? `${current.description} ${cells.description}` : cells.description;
+        itemWords[itemWords.length - 1].description.push(...cellWords.description);
         tableLines.add(line);
         lastLine = line;
       } else {
@@ -340,7 +388,7 @@ function readTable(lines) {
       }
     }
   }
-  return { items, tableLines, found: columns !== null };
+  return { items, itemWords, tableLines, found: columns !== null };
 }
 
 // ---------------------------------------------------------------- readability
@@ -384,7 +432,7 @@ export function parsePo(words) {
   const list = Array.isArray(words) ? words : [];
   const quality = textQuality(list);
   const unreadable = (reason) => ({
-    readable: false, reason, quality, fields: empty(), missing: [...FIELDS, 'line_items'],
+    readable: false, reason, quality, fields: empty(), missing: [...FIELDS, 'line_items'], confidence: null,
   });
 
   if (quality.tokens < MIN_TOKENS) return unreadable('no_text');
@@ -402,7 +450,7 @@ export function parsePo(words) {
       const label = matchLabel(phrase.text);
       if (!label) continue;
       const value = valueFor(label, phrase, line, lines, i, table.tableLines);
-      (found[label.field] ??= []).push({ ...label, value: value.replace(/\s+/g, ' ').trim() });
+      (found[label.field] ??= []).push({ ...label, value: value.text.replace(/\s+/g, ' ').trim(), words: value.words });
     }
   }
 
@@ -412,7 +460,7 @@ export function parsePo(words) {
     const pool = specific.length ? specific : all;
     // The total is the last one printed (after the table); the rest are the first.
     const ordered = field === 'total' ? [...pool].reverse() : pool;
-    return ordered.find((c) => c.value)?.value ?? '';
+    return ordered.find((c) => c.value) ?? { value: '', words: [] };
   };
 
   // A PO must have at least one recognisable landmark, otherwise this is
@@ -420,11 +468,12 @@ export function parsePo(words) {
   const anchors = table.found || FIELDS.some((f) => (found[f] ?? []).length);
   if (!anchors) return unreadable('not_a_po');
 
+  const picked = Object.fromEntries(FIELDS.map((f) => [f, pick(f)]));
   const fields = {
-    po_number: pick('po_number'),
-    po_date: pick('po_date'),
-    vendor_name: pick('vendor_name'),
-    total: pick('total'),
+    po_number: picked.po_number.value,
+    po_date: picked.po_date.value,
+    vendor_name: picked.vendor_name.value,
+    total: picked.total.value,
     line_items: table.items,
   };
 
@@ -434,5 +483,13 @@ export function parsePo(words) {
     for (const f of LINE_FIELDS) if (!item[f]) missing.push(`line_items[${i}].${f}`);
   });
 
-  return { readable: true, reason: null, quality, fields, missing };
+  // OCR words carry a confidence; a value is as sure as its least sure word.
+  const withConf = list.some((w) => typeof w.conf === 'number');
+  const lowest = (ws) => (ws.length && ws.every((w) => typeof w.conf === 'number') ? Math.min(...ws.map((w) => w.conf)) : null);
+  const confidence = withConf ? {
+    ...Object.fromEntries(FIELDS.map((f) => [f, lowest(picked[f].words)])),
+    line_items: table.itemWords.map((cells) => Object.fromEntries(LINE_FIELDS.map((f) => [f, lowest(cells[f])]))),
+  } : null;
+
+  return { readable: true, reason: null, quality, fields, missing, confidence };
 }

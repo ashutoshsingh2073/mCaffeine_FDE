@@ -99,8 +99,13 @@ for (const f of ['03_duplicate_signed_scan.pdf', '09_faint_tilted_phone_photo.pd
     assert.equal(r.method, 'manual');
     assert.deepEqual(r.fields, { po_number: '', po_date: '', vendor_name: '', total: '', line_items: [] });
     assert.equal(r.extracted_total_paise, null);
+    assert.equal(r.needs_ocr, true, 'no usable text: Part 2 reads it with OCR');
   });
 }
+
+test('digital PDFs never go to OCR', async () => {
+  for (const e of expected.filter((x) => x.pdf_kind === 'digital')) assert.equal((await extractPo(read(e.file))).needs_ocr, false, e.file);
+});
 
 test('password-protected PDF is detected; normal PDFs are not', async () => {
   assert.equal(await needsPassword(read('upload_rejection_tests/password_protected.pdf')), true);

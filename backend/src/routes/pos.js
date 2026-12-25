@@ -6,9 +6,10 @@ import { normalizePoInput, runChecks } from '../validation/poChecks.js';
 import { rateLimit } from 'express-rate-limit';
 import { looksLikePdf } from '../lib/pdf.js';
 import { needsPassword } from '../extraction/textLayer.js';
-import { extractPo } from '../extraction/extractPo.js';
+import { extractPo, resultFromScan } from '../extraction/extractPo.js';
 import { ExtractionError } from '../extraction/errors.js';
-import { signReceipt, verifyReceipt } from '../extraction/receipt.js';
+import { signReceipt, verifyReceipt, sha256 } from '../extraction/receipt.js';
+import { createJob, getJob, cancelJob, jobView } from '../extraction/ocr/jobs.js';
 import { HttpError } from '../lib/httpError.js';
 import { removeQuietly, SIGNED_URL_SECONDS } from '../lib/storage.js';
 import { DuplicatePoNumberError } from '../repositories/pos.js';
@@ -157,6 +158,8 @@ function extractionFor(req, pdf) {
   return { method: verified.method, extractedTotalPaise: verified.extractedTotalPaise };
 }
 
+export const SCAN_MESSAGE = 'Reading the scanned PDF, this can take a minute';
+
 export function poRouter({ users, pos, storage, extractLimit = { windowMs: 10 * 60 * 1000, limit: 30 } }) {
   const router = Router();
   router.use(requireAuth(users)); // 401 for every PO route without a valid login
@@ -171,31 +174,75 @@ export function poRouter({ users, pos, storage, extractLimit = { windowMs: 10 * 
 
   // Read a PO PDF to pre-fill the form. Saves nothing and submits nothing:
   // the creator reviews the details and saves/submits as usual.
+  // What the browser gets for a read PDF (text layer or OCR): the values as
+  // read, the checks, a duplicate warning and the signed reading receipt.
+  const responseBody = async (result, { userId, sha }) => {
+    const duplicate = result.status === 'read' && await pos.poNumberExists(result.normalized_po_number);
+    return {
+      status: result.status,                 // 'read' | 'unreadable' | 'failed'
+      method: result.method,                 // decided here: 'text_layer', 'ocr' or 'manual'
+      message: result.message,
+      fields: result.fields,
+      missing: result.missing,
+      checks: result.checks,
+      review: result.review,                 // OCR only: values to check closely, and why
+      review_count: result.review_count,     // OCR only: how many values are highlighted
+      ocr_confidence: result.ocr_confidence, // OCR only: Tesseract's mean confidence, 0-100
+      reason: result.reason,                 // why it couldn't be read (for logs and support)
+      duplicate_po_number: duplicate ? DUPLICATE_MESSAGE : null,
+      receipt: result.status === 'read'
+        ? signReceipt({ userId, sha, method: result.method, extractedTotalPaise: result.extracted_total_paise })
+        : null,
+    };
+  };
+
   router.post('/extract', requireCreator, extractLimiter, uploadPdf, async (req, res) => {
     const pdf = await readPdf(req, { required: true, missingMessage: 'Choose a PDF to read.' });
     const started = Date.now();
     const result = await extractPo(pdf.buffer);
     logger.info('PDF read for pre-fill', {
       userId: req.user.id, status: result.status, reason: result.reason, ms: Date.now() - started,
-      lines: result.fields.line_items.length, missing: result.missing.length,
+      lines: result.fields.line_items.length, missing: result.missing.length, ocr: result.needs_ocr,
     });
+    const userId = req.user.id;
+    const sha = sha256(pdf.buffer);
 
-    const duplicate = result.status === 'read' && await pos.poNumberExists(result.normalized_po_number);
-    const body = {
-      status: result.status,                 // 'read' | 'unreadable' | 'failed'
-      method: result.method,                 // decided here: 'text_layer' or 'manual'
-      message: result.message,
-      fields: result.fields,
-      missing: result.missing,
-      checks: result.checks,
-      duplicate_po_number: duplicate ? DUPLICATE_MESSAGE : null,
-      receipt: result.status === 'read'
-        ? signReceipt({ userId: req.user.id, buffer: pdf.buffer, method: result.method, extractedTotalPaise: result.extracted_total_paise })
-        : null,
-    };
+    // No usable text: read the scan with OCR in the background. The answer
+    // comes back at once; the page asks GET /extract/:jobId for the result.
+    if (result.needs_ocr) {
+      let job;
+      try {
+        job = createJob({
+          userId,
+          buffer: pdf.buffer,
+          finish: async (output) => responseBody(resultFromScan(output.words), { userId, sha }),
+        });
+      } catch (err) {
+        if (err instanceof ExtractionError) return res.status(503).json({ error: err.userMessage, status: 'failed', message: err.userMessage });
+        throw err;
+      }
+      return res.status(202).json({ ...jobView(job), message: SCAN_MESSAGE });
+    }
+
+    const body = await responseBody(result, { userId, sha });
     // Busy is the one temporary failure: a 503 the browser shows as an error.
     if (result.reason === 'busy') return res.status(503).json({ ...body, error: result.message });
     res.json(body);
+  });
+
+  // The state of a background OCR read: queued, running (page x of y), or the
+  // finished result. Only the creator who started it can see it.
+  router.get('/extract/:jobId', requireCreator, (req, res) => {
+    const job = getJob(req.params.jobId, req.user.id);
+    if (!job) throw new HttpError(404, 'This reading is no longer available. Please choose the PDF again.');
+    const view = jobView(job);
+    res.json(view.status === 'ocr_queued' || view.status === 'ocr_running' ? { ...view, message: SCAN_MESSAGE } : view);
+  });
+
+  // The creator chose another file or left the page: stop reading.
+  router.delete('/extract/:jobId', requireCreator, (req, res) => {
+    cancelJob(req.params.jobId, req.user.id);
+    res.status(204).end();
   });
 
   // My POs (newest first). Approvers' queue of submitted POs comes later.

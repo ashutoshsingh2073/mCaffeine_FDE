@@ -10,7 +10,6 @@ import { samplePoPdf } from '../helpers/makePdf.js';
 
 const PACK = path.join(path.dirname(fileURLToPath(import.meta.url)), '../fixtures/po-test-pack');
 const pack = (f) => fs.readFileSync(path.join(PACK, f));
-const UNREADABLE = "This PDF can't be read automatically, please enter the details by hand";
 
 let t;
 before(async () => { t = await setup(); });
@@ -161,15 +160,17 @@ test('replacing the PDF without a receipt resets to manual; with one, records th
   assert.equal(withReceipt.body.po.extracted_total_paise, 200000);
 });
 
-test('unreadable PDFs (scan, phone photo, garbled text) -> exact message, empty form, no receipt', async () => {
+test('no usable text (scan, phone photo, garbled text) -> OCR starts in the background, nothing filled yet', async () => {
   for (const f of ['03_duplicate_signed_scan.pdf', '09_faint_tilted_phone_photo.pdf', '10_garbled_text_layer.pdf']) {
     const r = await extract('creator1', pack(f));
-    assert.equal(r.status, 200, f);
-    assert.equal(r.body.status, 'unreadable', f);
-    assert.equal(r.body.message, UNREADABLE, f);
-    assert.equal(r.body.method, 'manual');
-    assert.deepEqual(r.body.fields, { po_number: '', po_date: '', vendor_name: '', total: '', line_items: [] });
-    assert.equal(r.body.receipt, null);
+    assert.equal(r.status, 202, f);
+    assert.match(r.body.status, /^ocr_(queued|running)$/, f);
+    assert.equal(r.body.message, 'Reading the scanned PDF, this can take a minute');
+    assert.match(r.body.job_id, /^[0-9a-f-]{36}$/);
+    assert.equal(r.body.fields, undefined, 'no values from the text layer');
+    assert.equal(r.body.receipt, undefined);
+    const del = await t.req('delete', `/api/pos/extract/${r.body.job_id}`, 'creator1');
+    assert.equal(del.status, 204);
   }
   // ...and the creator can still save the scan by typing the details.
   const typed = await save('creator1', { po_number: 'PO-TYPED-SCAN', total: '1,000' }, pack('09_faint_tilted_phone_photo.pdf'));
@@ -240,7 +241,7 @@ test('extracted total is locked with the rest once submitted (database trigger)'
 test('reading is rate limited per user', async () => {
   const limited = await setup({ extractLimit: { windowMs: 60_000, limit: 2 } });
   try {
-    const go = (who) => limited.req('post', '/api/pos/extract', who).attach('pdf', PDF, { filename: 'p.pdf', contentType: 'application/pdf' });
+    const go = (who) => limited.req('post', '/api/pos/extract', who).attach('pdf', samplePoPdf({}), { filename: 'p.pdf', contentType: 'application/pdf' });
     assert.equal((await go('creator1')).status, 200);
     assert.equal((await go('creator1')).status, 200);
     const third = await go('creator1');
