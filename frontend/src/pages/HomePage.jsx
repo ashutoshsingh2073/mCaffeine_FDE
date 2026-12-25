@@ -1,35 +1,63 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { Link, useNavigate } from 'react-router'
+import { formatDate, formatINR } from '@po-checks'
 import { useAuth } from '../auth/AuthContext.jsx'
+import { api } from '../api.js'
+import { Layout, StatusBadge } from '../components/Layout.jsx'
 
 export function HomePage() {
-  const { user, logout } = useAuth()
-  const [loggingOut, setLoggingOut] = useState(false)
+  const { user } = useAuth()
+  const navigate = useNavigate()
+  const [pos, setPos] = useState(null)
+  const [error, setError] = useState('')
 
-  const roles = [user.isCreator && 'Creator', user.isApprover && 'Approver'].filter(Boolean)
+  useEffect(() => {
+    if (!user.isCreator) return
+    api('/api/pos').then((d) => setPos(d.pos)).catch((e) => setError(e.message))
+  }, [user.isCreator])
 
   return (
-    <>
-      <header className="topbar">
-        <strong>PO Approvals</strong>
-        <div className="topbar-right">
-          <span className="muted">{user.username}</span>
-          <button className="secondary" disabled={loggingOut}
-            onClick={() => { setLoggingOut(true); logout() }}>
-            {loggingOut ? 'Logging out…' : 'Log out'}
-          </button>
-        </div>
-      </header>
-
-      <main className="page">
+    <Layout>
+      {user.isCreator ? (
+        <section>
+          <div className="section-head">
+            <h1>My purchase orders</h1>
+            <Link to="/pos/new" className="button">+ New purchase order</Link>
+          </div>
+          {error && <p className="error" role="alert">{error}</p>}
+          {!pos && !error && <p className="muted">Loading…</p>}
+          {pos && pos.length === 0 && (
+            <div className="card empty">
+              <p>You haven't created any purchase orders yet.</p>
+              <Link to="/pos/new" className="button">Create your first PO</Link>
+            </div>
+          )}
+          {pos && pos.length > 0 && (
+            <table className="table">
+              <thead>
+                <tr><th>PO number</th><th>PO date</th><th>Vendor</th><th className="num">Total</th><th>Lines</th><th>Status</th></tr>
+              </thead>
+              <tbody>
+                {pos.map((p) => (
+                  <tr key={p.id} className="clickable" onClick={() => navigate(`/pos/${p.id}`)}>
+                    <td><Link to={`/pos/${p.id}`}>{p.po_number}</Link></td>
+                    <td>{formatDate(p.po_date) || <span className="muted">—</span>}</td>
+                    <td>{p.vendor_name || <span className="muted">—</span>}</td>
+                    <td className="num">{p.total_paise !== null ? formatINR(p.total_paise) : <span className="muted">—</span>}</td>
+                    <td>{p.line_count}</td>
+                    <td><StatusBadge status={p.status} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </section>
+      ) : (
         <div className="card">
           <h1>Welcome, {user.fullName || user.username}</h1>
-          <p>Username: <strong>{user.username}</strong></p>
-          <p>
-            Roles:{' '}
-            {roles.map((r) => <span key={r} className="badge">{r}</span>)}
-          </p>
+          <p className="muted">Purchase orders waiting for your decision will appear here.</p>
         </div>
-      </main>
-    </>
+      )}
+    </Layout>
   )
 }

@@ -7,9 +7,12 @@ import cookieParser from 'cookie-parser';
 import { healthRouter } from './routes/health.js';
 import { testRouter } from './routes/test.js';
 import { authRouter } from './routes/auth.js';
+import { poRouter } from './routes/pos.js';
 import { notFound, errorHandler } from './middleware/errors.js';
 import { getPool, pingDatabase } from './lib/db.js';
 import { createUserRepo } from './repositories/users.js';
+import { createPoRepo } from './repositories/pos.js';
+import { createStorage } from './lib/storage.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Built React app (created by `npm run build` at the repo root).
@@ -18,6 +21,8 @@ const DEFAULT_FRONTEND_DIST = path.resolve(__dirname, '../../frontend/dist');
 export function createApp({
   checkDb = pingDatabase,
   users = createUserRepo(getPool),
+  pos = createPoRepo(getPool),
+  storage = createStorage(),
   frontendDist = DEFAULT_FRONTEND_DIST,
   rateLimit = {},
 } = {}) {
@@ -42,6 +47,7 @@ export function createApp({
   app.use('/api', (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }); // never cache API answers
   app.use('/api', testRouter);
   app.use('/api/auth', authRouter({ users, rateLimit }));
+  app.use('/api/pos', poRouter({ users, pos, storage }));
   app.use('/api', notFound); // unknown /api/* paths get a JSON 404, not index.html
 
   // Serve the React build, and send index.html for any other GET so that

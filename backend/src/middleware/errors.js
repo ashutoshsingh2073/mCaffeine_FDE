@@ -21,10 +21,12 @@ export function errorHandler(err, req, res, _next) {
 
   if (status >= 500) {
     logger.error('Request failed', { ...meta, stack: err.stack });
-    return res.status(500).json({ error: 'Something went wrong. Please try again.' });
+    // 502 etc. from our own HttpError carry a safe message; anything else is generic.
+    const safe = err.expose && status !== 500 ? err.message : 'Something went wrong. Please try again.';
+    return res.status(status === 500 || !err.expose ? 500 : status).json({ error: safe });
   }
 
   logger.warn('Request rejected', meta);
   const message = PARSER_MESSAGES[err.type] ?? (err.expose ? err.message : 'The request could not be processed.');
-  res.status(status).json({ error: message });
+  res.status(status).json(err.field ? { error: message, field: err.field } : { error: message });
 }
