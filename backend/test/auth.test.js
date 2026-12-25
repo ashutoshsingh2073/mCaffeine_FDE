@@ -7,6 +7,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 
 process.env.JWT_SECRET = 'test-secret-that-is-at-least-32-characters-long';
+process.env.BCRYPT_ROUNDS = '4'; // fast hashing in tests
 const { createApp } = await import('../src/app.js');
 const { requireAuth, requireCreator, requireApprover } = await import('../src/middleware/auth.js');
 const { SESSION_COOKIE, signSession } = await import('../src/lib/auth.js');
@@ -21,11 +22,17 @@ let rows;
 
 // In-memory stand-in for the users table.
 const users = {
-  async findById(id) { return rows.find((u) => u.id === id) ?? null; },
   async findByUsername(name) { return rows.find((u) => u.username === name) ?? null; },
+  async findSessionUser(id, hash) {
+    const u = rows.find((x) => x.id === id);
+    return u ? { ...u, revoked: revoked.has(hash) } : null;
+  },
+  async revokeSession({ tokenHash }) { revoked.add(tokenHash); },
 };
+let revoked;
 
 beforeEach(() => {
+  revoked = new Set();
   rows = [
     { id: ID.creator1, username: 'creator1', full_name: 'Creator One', password_hash: hash, is_creator: true, is_approver: false, is_active: true },
     { id: ID.approver1, username: 'approver1', full_name: 'Approver One', password_hash: hash, is_creator: false, is_approver: true, is_active: true },
@@ -33,7 +40,7 @@ beforeEach(() => {
   ];
 });
 
-const app = () => createApp({ checkDb: async () => {}, users, frontendDist: '/nonexistent' });
+const app = (opts = {}) => createApp({ checkDb: async () => {}, users, frontendDist: '/nonexistent', ...opts });
 const cookieFor = (id) => `${SESSION_COOKIE}=${signSession(id)}`;
 const login = (body) => request(app()).post('/api/auth/login').send(body);
 
@@ -51,7 +58,7 @@ test('login: wrong password and unknown user give the same 401', async () => {
   assert.equal(a.headers['set-cookie'], undefined);
 });
 
-test('login: success sets an httpOnly, SameSite=Lax, 12-hour cookie; username is case-insensitive', async () => {
+test('login: success sets an httpOnly, SameSite=Lax, 8-hour cookie; username is case-insensitive', async () => {
   const res = await login({ username: '  Creator1 ', password: 'correct-password' });
   assert.equal(res.status, 200);
   assert.deepEqual(res.body.user, { id: ID.creator1, username: 'creator1', fullName: 'Creator One', isCreator: true, isApprover: false });
@@ -60,7 +67,7 @@ test('login: success sets an httpOnly, SameSite=Lax, 12-hour cookie; username is
   assert.match(cookie, new RegExp(`^${SESSION_COOKIE}=`));
   assert.match(cookie, /HttpOnly/);
   assert.match(cookie, /SameSite=Lax/);
-  assert.match(cookie, /Max-Age=43200/);
+  assert.match(cookie, /Max-Age=28800/);
   assert.doesNotMatch(cookie, /Secure/); // not production
 });
 
@@ -81,7 +88,7 @@ test('token contains only the user id (plus iat/exp), no roles', async () => {
   const payload = jwt.decode(token);
   assert.deepEqual(Object.keys(payload).sort(), ['exp', 'iat', 'sub']);
   assert.equal(payload.sub, ID.lead1);
-  assert.equal(payload.exp - payload.iat, 12 * 60 * 60);
+  assert.equal(payload.exp - payload.iat, 8 * 60 * 60);
 });
 
 test('inactive user cannot log in', async () => {
@@ -128,10 +135,87 @@ test('a valid token for a user that no longer exists -> 401', async () => {
   assert.equal(res.status, 401);
 });
 
-test('logout clears the cookie', async () => {
+test('logout clears the cookie, even with no session', async () => {
   const res = await request(app()).post('/api/auth/logout');
   assert.equal(res.status, 204);
   assert.match(res.headers['set-cookie'][0], new RegExp(`^${SESSION_COOKIE}=;.*Expires=Thu, 01 Jan 1970`));
+});
+
+test('logout revokes the token on the server: a copied cookie stops working', async () => {
+  // Log in and copy the cookie, then log out within the same second.
+  const res = await login({ username: 'lead1', password: 'correct-password' });
+  const copied = res.headers['set-cookie'][0].split(';')[0];
+  assert.equal((await request(app()).get('/api/auth/me').set('Cookie', copied)).status, 200);
+  assert.equal((await request(app()).post('/api/auth/logout').set('Cookie', copied)).status, 204);
+  assert.equal((await request(app()).get('/api/auth/me').set('Cookie', copied)).status, 401);
+
+  // A session on another device (a different token) is unaffected.
+  const other = `${SESSION_COOKIE}=${jwt.sign({ iat: Math.floor(Date.now() / 1000) - 60 }, process.env.JWT_SECRET, { subject: ID.lead1, expiresIn: 3600 })}`;
+  assert.equal((await request(app()).get('/api/auth/me').set('Cookie', other)).status, 200);
+});
+
+test('odd usernames (NUL byte, unicode, huge) get 401 and never reach the database', async () => {
+  let lookups = 0;
+  const spy = { ...users, async findByUsername(n) { lookups++; return users.findByUsername(n); } };
+  for (const username of ['lead1\u0000', 'léad1', 'x'.repeat(10000), "' OR '1'='1"]) {
+    const res = await request(app({ users: spy })).post('/api/auth/login').send({ username, password: 'x' });
+    assert.equal(res.status, 401, JSON.stringify(username).slice(0, 30));
+  }
+  assert.equal(lookups, 0);
+});
+
+test('malformed JSON -> 400 with a friendly message, no parser internals', async () => {
+  const res = await request(app()).post('/api/auth/login').set('Content-Type', 'application/json').send('{"username": ');
+  assert.equal(res.status, 400);
+  assert.deepEqual(res.body, { error: 'The request body is not valid JSON.' });
+});
+
+test('API responses are not cacheable', async () => {
+  const res = await request(app()).get('/api/auth/me');
+  assert.equal(res.headers['cache-control'], 'no-store');
+});
+
+test('rate limit: 5 failures for one account -> 429, even with the right password; other IPs unaffected', async () => {
+  const a = app();
+  const from = (ip) => (body) => request(a).post('/api/auth/login').set('X-Forwarded-For', ip).send(body);
+  const attacker = from('203.0.113.10');
+  for (let i = 0; i < 5; i++) assert.equal((await attacker({ username: 'creator1', password: `guess${i}` })).status, 401);
+  const blocked = await attacker({ username: 'creator1', password: 'correct-password' });
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.body.error, 'Too many login attempts. Please wait 15 minutes and try again.');
+  assert.ok(blocked.headers['retry-after']);
+  // The real user on another IP can still log in.
+  assert.equal((await from('198.51.100.20')({ username: 'creator1', password: 'correct-password' })).status, 200);
+});
+
+test('rate limit: successful logins do not count', async () => {
+  const a = app();
+  for (let i = 0; i < 8; i++) {
+    const res = await request(a).post('/api/auth/login').set('X-Forwarded-For', '203.0.113.11').send({ username: 'lead1', password: 'correct-password' });
+    assert.equal(res.status, 200);
+  }
+});
+
+test('rate limit: 20 failures across many usernames from one IP -> 429', async () => {
+  const a = app();
+  let status;
+  for (let i = 0; i < 21; i++) {
+    status = (await request(a).post('/api/auth/login').set('X-Forwarded-For', '203.0.113.12').send({ username: `user${i}`, password: 'x' })).status;
+  }
+  assert.equal(status, 429);
+});
+
+test('rate limit: attacker cannot dodge it by sending a fake X-Forwarded-For (behind 1 proxy)', async () => {
+  // Behind Render's proxy the header arrives as "<whatever client sent>, <real client IP>".
+  // With trust proxy = 1 hop, req.ip is the rightmost (proxy-added) entry.
+  const a = app();
+  let last;
+  for (let i = 0; i < 6; i++) {
+    last = await request(a).post('/api/auth/login')
+      .set('X-Forwarded-For', `10.0.0.${i}, 198.51.100.77`)
+      .send({ username: 'creator1', password: `guess${i}` });
+  }
+  assert.equal(last.status, 429);
 });
 
 // Role guards, mounted on throwaway routes (the PO routes will use them later).

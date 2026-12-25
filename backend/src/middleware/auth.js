@@ -1,24 +1,25 @@
 import {
-  SESSION_COOKIE, verifySession, toPublicUser, clearSessionCookieOptions,
+  SESSION_COOKIE, verifySession, tokenHash, toPublicUser, clearSessionCookieOptions,
 } from '../lib/auth.js';
 
 // 401: no valid login. Reads the session cookie, verifies the JWT, then loads
-// the user FRESH from the database, so roles are always current.
+// the user FRESH from the database (so roles and is_active are always current)
+// and refuses tokens that were logged out.
 export function requireAuth(users) {
   return async (req, res, next) => {
     const token = req.cookies?.[SESSION_COOKIE];
     if (!token) return res.status(401).json({ error: 'Please log in.' });
 
-    let userId;
+    let session;
     try {
-      userId = verifySession(token);
+      session = verifySession(token);
     } catch {
       res.clearCookie(SESSION_COOKIE, clearSessionCookieOptions());
       return res.status(401).json({ error: 'Your session has expired. Please log in again.' });
     }
 
-    const user = await users.findById(userId);
-    if (!user || !user.is_active) {
+    const user = await users.findSessionUser(session.userId, tokenHash(token));
+    if (!user || !user.is_active || user.revoked) {
       res.clearCookie(SESSION_COOKIE, clearSessionCookieOptions());
       return res.status(401).json({ error: 'Please log in.' });
     }

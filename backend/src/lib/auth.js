@@ -1,7 +1,26 @@
+import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
+import bcrypt from 'bcryptjs';
 
 export const SESSION_COOKIE = 'po_session';
-export const SESSION_TTL_SECONDS = 12 * 60 * 60; // 12 hours
+export const SESSION_TTL_SECONDS = 8 * 60 * 60; // 8 hours
+
+// Same rule as the users_username_format CHECK in the database.
+export const USERNAME_RE = /^[a-z0-9._-]{3,50}$/;
+export const MAX_PASSWORD_LENGTH = 200;
+
+export function bcryptRounds() {
+  return Number(process.env.BCRYPT_ROUNDS) || 12;
+}
+
+// A real bcrypt hash with the SAME cost as real users' hashes. Login compares
+// against it when the username doesn't exist, so "no such user" takes as long
+// as "wrong password" and response time doesn't reveal which usernames exist.
+let dummyHashPromise;
+export function dummyHash() {
+  dummyHashPromise ??= bcrypt.hash('not-a-real-password', bcryptRounds());
+  return dummyHashPromise;
+}
 
 function secret() {
   const s = process.env.JWT_SECRET;
@@ -16,11 +35,17 @@ export function signSession(userId) {
   return jwt.sign({}, secret(), { subject: String(userId), expiresIn: SESSION_TTL_SECONDS, algorithm: 'HS256' });
 }
 
-// Returns the user id, or throws if the token is invalid, tampered or expired.
+// Returns { userId, expiresAt } or throws if the token is invalid, tampered or
+// expired. Only HS256 is accepted (blocks alg=none and algorithm swaps).
 export function verifySession(token) {
   const payload = jwt.verify(token, secret(), { algorithms: ['HS256'] });
-  if (typeof payload.sub !== 'string') throw new Error('Token has no subject');
-  return payload.sub;
+  if (typeof payload.sub !== 'string' || typeof payload.exp !== 'number') throw new Error('Malformed token');
+  return { userId: payload.sub, expiresAt: new Date(payload.exp * 1000) };
+}
+
+// What we store for a logged-out token: a fingerprint, never the token itself.
+export function tokenHash(token) {
+  return crypto.createHash('sha256').update(token).digest('hex');
 }
 
 function baseCookieOptions() {

@@ -17,6 +17,8 @@ services:
         value: production      # makes the session cookie Secure
       - key: BCRYPT_ROUNDS
         value: "12"
+      - key: TRUST_PROXY_HOPS
+        value: "1"             # Render's proxy; verify req.ip in the logs (see README)
       - key: JWT_SECRET
         sync: false            # secret: entered in the Render dashboard
       - key: DATABASE_URL

@@ -19,9 +19,15 @@ export function createApp({
   checkDb = pingDatabase,
   users = createUserRepo(getPool),
   frontendDist = DEFAULT_FRONTEND_DIST,
+  rateLimit = {},
 } = {}) {
   const app = express();
-  app.set('trust proxy', 1); // Render terminates HTTPS at its proxy; trust X-Forwarded-* from it
+  // Render terminates HTTPS at a proxy that appends the client IP to
+  // X-Forwarded-For. Trusting exactly N hops makes req.ip the IP that proxy saw
+  // (the rightmost-but-N entry), which the client cannot spoof by sending its
+  // own X-Forwarded-For. Never use `true`: that trusts the client-supplied
+  // leftmost entry and lets anyone dodge the login rate limit.
+  app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS ?? 1));
 
   // In production the frontend is served from this same origin, so CORS is not
   // needed. It is only enabled when CORS_ORIGIN is set (e.g. a separate dev server).
@@ -33,8 +39,9 @@ export function createApp({
 
   // API and health routes come first so they are never shadowed by the SPA.
   app.use(healthRouter({ checkDb }));
+  app.use('/api', (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }); // never cache API answers
   app.use('/api', testRouter);
-  app.use('/api/auth', authRouter({ users }));
+  app.use('/api/auth', authRouter({ users, rateLimit }));
   app.use('/api', notFound); // unknown /api/* paths get a JSON 404, not index.html
 
   // Serve the React build, and send index.html for any other GET so that
